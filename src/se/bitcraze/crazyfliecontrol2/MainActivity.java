@@ -96,7 +96,6 @@ public class MainActivity extends EspActivity {
     private static final int MY_PERMISSIONS_REQUEST_LOCATION = 42;
     public static final String PREF_CAREFREE_MODE = "tinydrone_carefree_mode";
     public static final String PREF_YAW_LOCKED = "tinydrone_yaw_locked";
-    public static final String PREF_MANUAL_PORTRAIT_MODE = "tinydrone_manual_portrait_mode";
     private static final String PREF_FLIGHT_MODE_DEFAULTS_V2 = "tinydrone_flight_mode_defaults_v2";
     private static final String PREF_WEB_SYNC_DEFAULTS_V3 = "tinydrone_web_sync_defaults_v3";
 
@@ -111,7 +110,6 @@ public class MainActivity extends EspActivity {
     private ImageButton mJoystickLeftHLock;
     private TextView mCarefreeModeToggle;
     private TextView mCameraFlipToggle;
-    private TextView mOrientationToggle;
     private volatile boolean mCarefreeMode;
 
     // Assisted flight UI & state (synchronized 1-to-1 with web_remote.html)
@@ -240,7 +238,6 @@ public class MainActivity extends EspActivity {
 
         mPreferences.edit()
                 .putBoolean(PreferencesActivity.KEY_RUNTIME_ALTITUDE_HOLD_ACTIVE, false)
-                .putBoolean(PREF_MANUAL_PORTRAIT_MODE, false)
                 .apply();
 
         mBatteryIcon = (ImageView) findViewById(R.id.battery_icon);
@@ -299,11 +296,6 @@ public class MainActivity extends EspActivity {
             }
         });
 
-        mOrientationToggle = (TextView) findViewById(R.id.orientation_toggle);
-        if (mOrientationToggle != null) {
-            mOrientationToggle.setOnClickListener(v -> toggleManualOrientation());
-        }
-
         mGamepadController = new GamepadController(mControls, this, mPreferences);
         mGamepadController.setDefaultPreferenceValues(getResources());
 
@@ -351,7 +343,6 @@ public class MainActivity extends EspActivity {
 
         initializeSounds();
         setCacheDir();
-        applyOrientationLayoutRules(getResources().getConfiguration().orientation);
         syncPosHoldButtons();
     }
 
@@ -1009,12 +1000,7 @@ public class MainActivity extends EspActivity {
     private void checkScreenLock() {
         boolean isScreenLock = mPreferences.getBoolean(
                 PreferencesActivity.KEY_PREF_SCREEN_ROTATION_LOCK_BOOL, true);
-        boolean manualPortrait = mPreferences.getBoolean(PREF_MANUAL_PORTRAIT_MODE, false);
-        if (manualPortrait) {
-            setRequestedOrientation(isScreenLock
-                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-        } else if (isScreenLock) {
+        if (isScreenLock) {
             int rotation = getWindowManager().getDefaultDisplay().getRotation();
             if (rotation == Surface.ROTATION_270) {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
@@ -1024,106 +1010,6 @@ public class MainActivity extends EspActivity {
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
-        syncOrientationButtonUi();
-    }
-
-    private void toggleManualOrientation() {
-        boolean curPortrait = getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_PORTRAIT;
-        boolean nextPortrait = !curPortrait;
-        mPreferences.edit().putBoolean(PREF_MANUAL_PORTRAIT_MODE, nextPortrait).apply();
-        checkScreenLock();
-    }
-
-    private void syncOrientationButtonUi() {
-        if (mOrientationToggle == null) return;
-        boolean isPortrait = getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_PORTRAIT;
-        mOrientationToggle.setText(isPortrait
-                ? R.string.orientation_landscape_short
-                : R.string.orientation_portrait_short);
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        applyOrientationLayoutRules(newConfig.orientation);
-        syncOrientationButtonUi();
-    }
-
-    private int dpToPx(int dp) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, dp, getResources().getDisplayMetrics()));
-    }
-
-    /**
-     * Dynamically adapts the joystick and dock positions between Landscape and Portrait
-     * without recreating MainActivity, keeping the active UDP control & video link uninterrupted.
-     */
-    private void applyOrientationLayoutRules(int orientation) {
-        if (mJoystickViewLeft == null || mJoystickViewRight == null || mVideoView == null) {
-            return;
-        }
-        boolean portrait = (orientation == Configuration.ORIENTATION_PORTRAIT);
-        int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
-        int halfWidthPx = Math.max(dpToPx(140), (screenWidthPx - dpToPx(16)) / 2);
-
-        RelativeLayout.LayoutParams leftStickLp =
-                new RelativeLayout.LayoutParams(
-                        portrait ? halfWidthPx : ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT);
-        RelativeLayout.LayoutParams rightStickLp =
-                new RelativeLayout.LayoutParams(
-                        portrait ? halfWidthPx : ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT);
-
-        if (portrait) {
-            if (mPosHoldLeftDock != null) {
-                RelativeLayout.LayoutParams lDock =
-                        (RelativeLayout.LayoutParams) mPosHoldLeftDock.getLayoutParams();
-                lDock.addRule(RelativeLayout.BELOW, R.id.flight_status_row);
-                mPosHoldLeftDock.setLayoutParams(lDock);
-            }
-            if (mPosHoldRightDock != null) {
-                RelativeLayout.LayoutParams rDock =
-                        (RelativeLayout.LayoutParams) mPosHoldRightDock.getLayoutParams();
-                rDock.addRule(RelativeLayout.BELOW, R.id.flight_status_row);
-                mPosHoldRightDock.setLayoutParams(rDock);
-            }
-            leftStickLp.addRule(RelativeLayout.BELOW, R.id.poshold_left_dock);
-            leftStickLp.addRule(RelativeLayout.ALIGN_PARENT_LEFT, RelativeLayout.TRUE);
-            leftStickLp.addRule(RelativeLayout.ALIGN_PARENT_START, RelativeLayout.TRUE);
-            leftStickLp.bottomMargin = dpToPx(28);
-
-            rightStickLp.addRule(RelativeLayout.BELOW, R.id.poshold_right_dock);
-            rightStickLp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT, RelativeLayout.TRUE);
-            rightStickLp.addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE);
-            rightStickLp.bottomMargin = dpToPx(28);
-        } else {
-            if (mPosHoldLeftDock != null) {
-                RelativeLayout.LayoutParams lDock =
-                        (RelativeLayout.LayoutParams) mPosHoldLeftDock.getLayoutParams();
-                lDock.addRule(RelativeLayout.BELOW, R.id.quick_toggles_row);
-                mPosHoldLeftDock.setLayoutParams(lDock);
-            }
-            if (mPosHoldRightDock != null) {
-                RelativeLayout.LayoutParams rDock =
-                        (RelativeLayout.LayoutParams) mPosHoldRightDock.getLayoutParams();
-                rDock.addRule(RelativeLayout.BELOW, R.id.imageButton_connect);
-                mPosHoldRightDock.setLayoutParams(rDock);
-            }
-            leftStickLp.addRule(RelativeLayout.BELOW, R.id.poshold_left_dock);
-            leftStickLp.addRule(RelativeLayout.LEFT_OF, R.id.video_view);
-            leftStickLp.addRule(RelativeLayout.START_OF, R.id.video_view);
-
-            rightStickLp.addRule(RelativeLayout.BELOW, R.id.poshold_right_dock);
-            rightStickLp.addRule(RelativeLayout.RIGHT_OF, R.id.video_view);
-            rightStickLp.addRule(RelativeLayout.END_OF, R.id.video_view);
-        }
-        mJoystickViewLeft.setLayoutParams(leftStickLp);
-        mJoystickViewRight.setLayoutParams(rightStickLp);
-        mJoystickViewLeft.requestLayout();
-        mJoystickViewRight.requestLayout();
     }
 
     private void checkConsole() {

@@ -149,13 +149,7 @@ public class PreferencesActivity extends PreferenceActivity {
         // Display the fragment as the main content.
         getFragmentManager().beginTransaction().replace(android.R.id.content, new PreferencesFragment()).commit();
 
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-        boolean portraitRequested = prefs.getBoolean(MainActivity.PREF_MANUAL_PORTRAIT_MODE, false);
-        if (portraitRequested) {
-            this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        } else {
-            this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
+        this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
         setupActionBar();
     }

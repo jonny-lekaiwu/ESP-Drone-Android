@@ -310,20 +310,6 @@
             android:text="@string/camera_flip_short"
             android:textColor="#000000"
             android:textSize="10sp" />
-
-        <TextView
-            android:id="@+id/orientation_toggle"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginLeft="6dp"
-            android:background="@drawable/custom_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/orientation_portrait_short"
-            android:textColor="#000000"
-            android:textSize="10sp" />
     </LinearLayout>
 
     <!-- Assisted Flight Left Dock (解锁怠速 / 一键起飞 / 一键降落) -->

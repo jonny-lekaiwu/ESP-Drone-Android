@@ -289,9 +289,7 @@ public class MainActivity extends EspActivity {
             public void onClick(View view) {
                 boolean enabled = !mPreferences.getBoolean(
                         PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, false);
-                mPreferences.edit()
-                        .putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, enabled)
-                        .apply();
+                PreferencesActivity.setCameraFlipEnabledWithPersistedLogic(mPreferences, enabled);
                 applyCameraFlipState();
             }
         });
@@ -346,30 +344,42 @@ public class MainActivity extends EspActivity {
         syncPosHoldButtons();
     }
 
+    private static final String PREF_CAMERA_FLIP_MIGRATED_V2 = "tinydrone_camera_flip_migrated_v2";
+
     private void migrateWebSyncDefaultsIfNeeded() {
-        if (mPreferences.getBoolean(PREF_WEB_SYNC_DEFAULTS_V3, false)) {
-            return;
-        }
         SharedPreferences.Editor ed = mPreferences.edit();
-        // Synchronize camera flip H & V defaults to true (matching Web UI so tapping 翻转 flips 180° immediately)
-        if (!mPreferences.getBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, false)) {
-            ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_HORIZONTAL, true);
-            ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_VERTICAL, true);
+        boolean changed = false;
+        if (!mPreferences.getBoolean(PREF_WEB_SYNC_DEFAULTS_V3, false)) {
+            if (!mPreferences.contains(PreferencesActivity.KEY_PREF_AUTO_SAVE_LOG)) {
+                ed.putBoolean(PreferencesActivity.KEY_PREF_AUTO_SAVE_LOG, true);
+            }
+            if (!mPreferences.contains(PreferencesActivity.KEY_PREF_SHOW_DETAIL_DIAG)) {
+                ed.putBoolean(PreferencesActivity.KEY_PREF_SHOW_DETAIL_DIAG, true);
+            }
+            if (!mPreferences.contains(PreferencesActivity.KEY_PREF_PDCA_LEARNING)) {
+                ed.putBoolean(PreferencesActivity.KEY_PREF_PDCA_LEARNING, false);
+            }
+            migrateSingleTrimKey(ed, PreferencesActivity.KEY_PREF_ROLLTRIM);
+            migrateSingleTrimKey(ed, PreferencesActivity.KEY_PREF_PITCHTRIM);
+            ed.putBoolean(PREF_WEB_SYNC_DEFAULTS_V3, true);
+            changed = true;
         }
-        if (!mPreferences.contains(PreferencesActivity.KEY_PREF_AUTO_SAVE_LOG)) {
-            ed.putBoolean(PreferencesActivity.KEY_PREF_AUTO_SAVE_LOG, true);
+        if (!mPreferences.getBoolean(PREF_CAMERA_FLIP_MIGRATED_V2, false)) {
+            if (mPreferences.getBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, false)) {
+                // Already enabled by user: preserve their persisted H/V choices
+                ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_INITIALIZED, true);
+            } else {
+                // Not enabled yet: keep H/V unchecked until user clicks 翻转 (which then defaults H+V to true)
+                ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_HORIZONTAL, false);
+                ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_VERTICAL, false);
+                ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_INITIALIZED, false);
+            }
+            ed.putBoolean(PREF_CAMERA_FLIP_MIGRATED_V2, true);
+            changed = true;
         }
-        if (!mPreferences.contains(PreferencesActivity.KEY_PREF_SHOW_DETAIL_DIAG)) {
-            ed.putBoolean(PreferencesActivity.KEY_PREF_SHOW_DETAIL_DIAG, true);
+        if (changed) {
+            ed.apply();
         }
-        if (!mPreferences.contains(PreferencesActivity.KEY_PREF_PDCA_LEARNING)) {
-            ed.putBoolean(PreferencesActivity.KEY_PREF_PDCA_LEARNING, false);
-        }
-        // Migrate any legacy normalized [-0.5..0.5] trim value to degrees [-5.0..5.0]
-        migrateSingleTrimKey(ed, PreferencesActivity.KEY_PREF_ROLLTRIM);
-        migrateSingleTrimKey(ed, PreferencesActivity.KEY_PREF_PITCHTRIM);
-        ed.putBoolean(PREF_WEB_SYNC_DEFAULTS_V3, true);
-        ed.apply();
     }
 
     private void migrateSingleTrimKey(SharedPreferences.Editor ed, String key) {
@@ -608,12 +618,14 @@ public class MainActivity extends EspActivity {
         mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
         mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
         if (mDroneWebClient != null) mDroneWebClient.setFastLoggingPoll(false);
-        String savedName = mPosHoldCsvLogger.finishAndSave(
+        String savedPath = mPosHoldCsvLogger.finishAndSave(
                 this, mLastPosHoldTelemetry, finalEvent,
                 getCurrentStickThrust(), getCurrentRawStickRoll(),
                 getCurrentRawStickPitch(), getCurrentStickYaw());
-        if (savedName != null) {
-            setStatusBannerText("日志已自动保存到下载目录(Downloads)：" + savedName);
+        if (savedPath != null) {
+            String msg = "飞行日志已自动保存至 " + savedPath;
+            setStatusBannerText(msg);
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -735,19 +747,42 @@ public class MainActivity extends EspActivity {
                     data.formatAltitudeBadge(mCurrentAltSensorCfg, curThr));
         }
 
+        // Safety net: if drone transitioned into active flight while auto-save is enabled, ensure logging is active
+        if (!mPosHoldCsvLogger.isAutoLogging()
+                && isAutoSaveLogEnabled()
+                && prevPhase == PosHoldTelemetry.PHASE_GROUND
+                && mPosHoldPhase >= PosHoldTelemetry.PHASE_SPINUP
+                && mPosHoldPhase <= PosHoldTelemetry.PHASE_HOVER) {
+            mPosHoldCsvLogger.startAutoTakeoffSession(
+                    this, data, curThr,
+                    getCurrentRawStickRoll(), getCurrentRawStickPitch(), getCurrentStickYaw());
+            if (mDroneWebClient != null) mDroneWebClient.setFastLoggingPoll(true);
+        }
+
+        boolean justSavedAutoLog = false;
         if (mPosHoldCsvLogger.isAutoLogging()) {
             if (mPosHoldPhase >= PosHoldTelemetry.PHASE_SPINUP
                     && mPosHoldPhase <= PosHoldTelemetry.PHASE_LANDING) {
                 mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
             }
-            String saved = mPosHoldCsvLogger.onTelemetrySample(
+            String savedPath = mPosHoldCsvLogger.onTelemetrySample(
                     this, data, curThr,
                     getCurrentRawStickRoll(), getCurrentRawStickPitch(), getCurrentStickYaw());
-            if (saved != null) {
+            if (savedPath != null) {
+                justSavedAutoLog = true;
                 mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
                 mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
                 if (mDroneWebClient != null) mDroneWebClient.setFastLoggingPoll(false);
-                setStatusBannerText("日志已自动保存到下载目录(Downloads)：" + saved);
+                String bannerMsg;
+                if (mPosHoldPhase == PosHoldTelemetry.PHASE_ESTOP) {
+                    bannerMsg = "急停已锁定 · 日志已自动保存至 " + savedPath;
+                } else if (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && mPosHoldReason == 12) {
+                    bannerMsg = "已平稳着陆停桨 · 日志已自动保存至 " + savedPath;
+                } else {
+                    bannerMsg = "飞行日志已自动保存至 " + savedPath;
+                }
+                setStatusBannerText(bannerMsg);
+                Toast.makeText(this, "飞行日志已自动保存至 " + savedPath, Toast.LENGTH_LONG).show();
             }
         }
 
@@ -765,11 +800,11 @@ public class MainActivity extends EspActivity {
         boolean isPosHold = (mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
         String shortName = isPosHold ? "定点" : "定高";
 
-        if (prevIdleMs > 0 && mPosHoldArmedIdleMs == 0
+        if (!justSavedAutoLog && prevIdleMs > 0 && mPosHoldArmedIdleMs == 0
                 && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && reasonText.isEmpty()) {
             setStatusBannerText("解锁怠速已停桨，当前处于" + shortName + "待命");
         }
-        if (!mPosHoldEstopArmed && (!mPosHoldCsvLogger.isSavedCurrentSession()
+        if (!justSavedAutoLog && !mPosHoldEstopArmed && (!mPosHoldCsvLogger.isSavedCurrentSession()
                 || prevPhase != mPosHoldPhase
                 || (!isPosHold && mPosHoldReason == 17))) {
             if (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && !reasonText.isEmpty()) {
@@ -1627,9 +1662,9 @@ public class MainActivity extends EspActivity {
         boolean enabled = mPreferences.getBoolean(
                 PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, false);
         boolean horizontal = enabled && mPreferences.getBoolean(
-                PreferencesActivity.KEY_PREF_CAMERA_FLIP_HORIZONTAL, true);
+                PreferencesActivity.KEY_PREF_CAMERA_FLIP_HORIZONTAL, false);
         boolean vertical = enabled && mPreferences.getBoolean(
-                PreferencesActivity.KEY_PREF_CAMERA_FLIP_VERTICAL, true);
+                PreferencesActivity.KEY_PREF_CAMERA_FLIP_VERTICAL, false);
         if (mCameraFlipToggle != null) {
             mCameraFlipToggle.setBackgroundResource(enabled ?
                     R.drawable.custom_button_connected : R.drawable.custom_button);

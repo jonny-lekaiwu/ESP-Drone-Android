@@ -169,11 +169,11 @@
     <string name="preferences_auto_save_log_summary">一键起飞时自动记录飞行遥测，落地后自动保存 CSV 到下载目录(Downloads)</string>
     <string name="preferences_show_detail_diag_title">显示详细数据</string>
     <string name="preferences_show_detail_diag_summary">定高/定点模式下在图传顶部显示传感器、姿态与电机实时数据</string>
-    <string name="preferences_pdca_learning_title">自学习</string>
-    <string name="preferences_pdca_learning_summary_on">已开启自学习：悬停并正常落地后将校验更新补偿数据</string>
-    <string name="preferences_pdca_learning_summary_off">已关闭自学习：使用已有最优自学习补偿数据</string>
+    <string name="preferences_pdca_learning_title">优化悬停</string>
+    <string name="preferences_pdca_learning_summary_on">已开启优化悬停：悬停并正常落地后将校验更新补偿数据</string>
+    <string name="preferences_pdca_learning_summary_off">已关闭优化悬停：使用已有最优悬停补偿数据</string>
     <string name="preferences_reset_web_settings_title">重置所有设置</string>
-    <string name="preferences_reset_web_settings_summary">恢复微调、无头模式、YAW锁定、翻转、锁定旋转、自动保存日志与自学习默认值</string>
+    <string name="preferences_reset_web_settings_summary">恢复微调、无头模式、YAW锁定、翻转、锁定旋转、自动保存日志与优化悬停默认值</string>
     <string name="preferences_firmware_update_title">固件更新</string>
     <string name="preferences_firmware_update_summary">停止控制并打开飞控 Web OTA 固件更新页面</string>
 

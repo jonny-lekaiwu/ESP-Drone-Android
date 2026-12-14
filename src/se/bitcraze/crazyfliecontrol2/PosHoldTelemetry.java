@@ -260,7 +260,7 @@ public final class PosHoldTelemetry {
         if (flightMode == FLIGHT_MODE_POSHOLD) {
             String motHex = String.format(Locale.US, "0x%02X", flowMotion & 0xff);
             return String.format(Locale.US,
-                    "ToF:raw=%dmm st=%d ok=%d age=%d/%dms | Flow:%s sq=%d | M:%d/%d/%d/%d | 自学习:%s%s",
+                    "ToF:raw=%dmm st=%d ok=%d age=%d/%dms | Flow:%s sq=%d | M:%d/%d/%d/%d | 优化悬停:%s%s",
                     tofRawMm, tofRawStatus, tofOk, tofPollAgeMs, tofValidAgeMs,
                     motHex, flowSqual, m1, m2, m3, m4,
                     pdcaLearningEnabled ? "学习" : "固定",

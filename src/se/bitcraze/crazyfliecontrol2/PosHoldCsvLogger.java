@@ -3,6 +3,7 @@ package se.bitcraze.crazyfliecontrol2;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -163,8 +164,7 @@ public final class PosHoldCsvLogger {
         for (String row : mRows) {
             sb.append(row).append('\n');
         }
-        saveCsvToDownloads(context, name, sb.toString());
-        return name;
+        return saveCsvToDownloads(context, name, sb.toString());
     }
 
     public synchronized String buildCurrentCsvText() {
@@ -297,13 +297,13 @@ public final class PosHoldCsvLogger {
         return sdf.format(new Date());
     }
 
-    private static void saveCsvToDownloads(Context context, String filename, String csvContent) {
-        if (context == null) return;
+    private static String saveCsvToDownloads(Context context, String filename, String csvContent) {
+        if (context == null) return filename;
         byte[] bytes;
         try {
             bytes = csvContent.getBytes("UTF-8");
         } catch (IOException e) {
-            return;
+            return filename;
         }
         // Always keep an internal copy as backup
         try {
@@ -335,7 +335,7 @@ public final class PosHoldCsvLogger {
                         if (out != null) {
                             out.write(bytes);
                             out.flush();
-                            return;
+                            return "Download/" + filename;
                         }
                     }
                 }
@@ -349,20 +349,28 @@ public final class PosHoldCsvLogger {
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(bytes);
                     fos.flush();
-                    return;
                 }
+                try {
+                    MediaScannerConnection.scanFile(
+                            context, new String[]{out.getAbsolutePath()}, new String[]{"text/csv"}, null);
+                } catch (Throwable ignored) {
+                }
+                return "Download/" + filename;
             }
         } catch (Throwable ignored) {
         }
         try {
             File extDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (extDir != null && (extDir.exists() || extDir.mkdirs())) {
-                try (FileOutputStream fos = new FileOutputStream(new File(extDir, filename))) {
+                File out = new File(extDir, filename);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(bytes);
                     fos.flush();
+                    return "Android/data/" + context.getPackageName() + "/files/Download/" + filename;
                 }
             }
         } catch (Throwable ignored) {
         }
+        return filename;
     }
 }

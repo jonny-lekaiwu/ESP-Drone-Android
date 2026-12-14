@@ -130,6 +130,18 @@ public class PreferencesActivity extends PreferenceActivity {
     public static final String KEY_PREF_CAMERA_FLIP_ENABLED = "pref_camera_flip_enabled";
     public static final String KEY_PREF_CAMERA_FLIP_HORIZONTAL = "pref_camera_flip_horizontal";
     public static final String KEY_PREF_CAMERA_FLIP_VERTICAL = "pref_camera_flip_vertical";
+    public static final String KEY_PREF_CAMERA_FLIP_INITIALIZED = "pref_camera_flip_initialized_v1";
+
+    public static void setCameraFlipEnabledWithPersistedLogic(SharedPreferences prefs, boolean enable) {
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.putBoolean(KEY_PREF_CAMERA_FLIP_ENABLED, enable);
+        if (enable && !prefs.getBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, false)) {
+            ed.putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, true);
+            ed.putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, true);
+            ed.putBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, true);
+        }
+        ed.apply();
+    }
 
     // Web-UI Synchronized Preferences
     public static final String KEY_PREF_AUTO_SAVE_LOG = "pref_auto_save_log";
@@ -312,8 +324,9 @@ public class PreferencesActivity extends PreferenceActivity {
                     .putBoolean(MainActivity.PREF_CAREFREE_MODE, false)
                     .putBoolean(MainActivity.PREF_YAW_LOCKED, true)
                     .putBoolean(KEY_PREF_CAMERA_FLIP_ENABLED, false)
-                    .putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, true)
-                    .putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, true)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, false)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, false)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, false)
                     .putBoolean(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL, true)
                     .putBoolean(KEY_PREF_AUTO_SAVE_LOG, true)
                     .putBoolean(KEY_PREF_SHOW_DETAIL_DIAG, true)
@@ -327,9 +340,9 @@ public class PreferencesActivity extends PreferenceActivity {
             CheckBoxPreference flipPref = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_ENABLED);
             if (flipPref != null) flipPref.setChecked(false);
             CheckBoxPreference flipH = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_HORIZONTAL);
-            if (flipH != null) flipH.setChecked(true);
+            if (flipH != null) flipH.setChecked(false);
             CheckBoxPreference flipV = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_VERTICAL);
-            if (flipV != null) flipV.setChecked(true);
+            if (flipV != null) flipV.setChecked(false);
             setCameraFlipOptionsVisible(false);
             CheckBoxPreference rotLock = (CheckBoxPreference) findPreference(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL);
             if (rotLock != null) rotLock.setChecked(true);
@@ -558,7 +571,24 @@ public class PreferencesActivity extends PreferenceActivity {
         // Set summary to be the user-description for the selected value
         public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
             if (key.equals(KEY_PREF_CAMERA_FLIP_ENABLED)) {
-                setCameraFlipOptionsVisible(sharedPreferences.getBoolean(key, false));
+                boolean enabled = sharedPreferences.getBoolean(key, false);
+                if (enabled && !sharedPreferences.getBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, false)) {
+                    sharedPreferences.edit()
+                            .putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, true)
+                            .putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, true)
+                            .putBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, true)
+                            .apply();
+                    CheckBoxPreference flipH = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_HORIZONTAL);
+                    if (flipH != null) flipH.setChecked(true);
+                    CheckBoxPreference flipV = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_VERTICAL);
+                    if (flipV != null) flipV.setChecked(true);
+                }
+                setCameraFlipOptionsVisible(enabled);
+            }
+            if (key.equals(KEY_PREF_CAMERA_FLIP_HORIZONTAL) || key.equals(KEY_PREF_CAMERA_FLIP_VERTICAL)) {
+                if (!sharedPreferences.getBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, false)) {
+                    sharedPreferences.edit().putBoolean(KEY_PREF_CAMERA_FLIP_INITIALIZED, true).apply();
+                }
             }
             if (key.equals(KEY_RUNTIME_FLIGHT_MODE)) {
                 int mode = sharedPreferences.getInt(KEY_RUNTIME_FLIGHT_MODE,

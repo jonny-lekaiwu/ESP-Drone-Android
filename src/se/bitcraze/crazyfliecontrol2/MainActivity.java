@@ -140,6 +140,8 @@ public class MainActivity extends EspActivity {
     private volatile long mLastFullTelemetryAtMs = 0L;
     private boolean mPosHoldEstopArmed = false;
 
+    private MainPresenter mPresenter;
+
     private final Runnable mClearEstopConfirmRunnable = this::clearPosHoldEstopConfirm;
     private final Runnable mTakeoffBlockedLogRunnable = () -> {
         if (mPosHoldCsvLogger.isAutoLogging()
@@ -206,7 +208,6 @@ public class MainActivity extends EspActivity {
     private ImageView mBatteryIcon;
     private TextView mTextView_battery;
     private TextView mTextView_linkQuality;
-    private MainPresenter mPresenter;
     private static final int SAVE_FLIGHT_DIAGNOSTICS = 83;
     private FlightDiagnostics flightDiagnostics;
     private File exportDiagnostics;

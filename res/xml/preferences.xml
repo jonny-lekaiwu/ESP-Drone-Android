@@ -50,7 +50,7 @@
         </PreferenceCategory>
     </PreferenceScreen>
 
-    <!-- Flight control settings -->
+    <!-- Flight control settings (all existing items preserved; Roll/Pitch trim synced to -5.0°..+5.0° step 0.1°) -->
     
     <PreferenceScreen 
         android:key="pref_flightcontrol_screen"
@@ -73,18 +73,18 @@
             android:title="@string/preferences_deadzone" />
 
         <se.bitcraze.crazyfliecontrol.prefs.SliderPreference
-            custom:upperLimit=".5"
-            custom:lowerLimit="-.5"
-            custom:steps="50"
+            custom:upperLimit="5.0"
+            custom:lowerLimit="-5.0"
+            custom:steps="100"
             android:defaultValue="@string/preferences_trim_defaultValue"
             android:dialogTitle="@string/preferences_rolltrim"
             android:key="pref_rolltrim"
             android:title="@string/preferences_rolltrim" />
 
         <se.bitcraze.crazyfliecontrol.prefs.SliderPreference
-            custom:upperLimit=".5"
-            custom:lowerLimit="-.5"
-            custom:steps="50"
+            custom:upperLimit="5.0"
+            custom:lowerLimit="-5.0"
+            custom:steps="100"
             android:defaultValue="@string/preferences_trim_defaultValue"
             android:dialogTitle="@string/preferences_pitchtrim"
             android:key="pref_pitchtrim"
@@ -144,7 +144,7 @@
         </PreferenceScreen>
     </PreferenceScreen>
 
-    <!-- Controller settings -->
+    <!-- Controller settings (100% preserved) -->
 
     <PreferenceScreen 
         android:key="pref_controller_screen"
@@ -273,7 +273,7 @@
 
     </PreferenceScreen>
 
-    <!-- App settings -->
+    <!-- App settings (all existing items preserved; camera flip H/V default synced to true) -->
 
     <PreferenceScreen 
         android:key="pref_app_screen"
@@ -306,12 +306,12 @@
 
         <PreferenceCategory android:key="pref_camera_flip_options">
             <CheckBoxPreference
-                android:defaultValue="false"
+                android:defaultValue="true"
                 android:key="pref_camera_flip_horizontal"
                 android:title="@string/preferences_camera_flip_horizontal_title" />
 
             <CheckBoxPreference
-                android:defaultValue="false"
+                android:defaultValue="true"
                 android:key="pref_camera_flip_vertical"
                 android:title="@string/preferences_camera_flip_vertical_title" />
         </PreferenceCategory>
@@ -327,6 +327,47 @@
             android:targetClass="se.bitcraze.crazyfliecontrol.bootloader.BootloaderActivity"/>
 
     </Preference>
+
+    <!-- Web-UI Synchronized Assisted Flight & Firmware Settings -->
+    <PreferenceCategory
+        android:key="pref_web_sync_category"
+        android:title="@string/preferences_web_sync_category">
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_auto_save_log"
+            android:title="@string/preferences_auto_save_log_title"
+            android:summary="@string/preferences_auto_save_log_summary" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_show_detail_diag"
+            android:title="@string/preferences_show_detail_diag_title"
+            android:summary="@string/preferences_show_detail_diag_summary" />
+
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:key="pref_pdca_learning"
+            android:title="@string/preferences_pdca_learning_title"
+            android:summaryOn="@string/preferences_pdca_learning_summary_on"
+            android:summaryOff="@string/preferences_pdca_learning_summary_off" />
+
+        <Preference
+            android:key="pref_firmware_update"
+            android:title="@string/preferences_firmware_update_title"
+            android:summary="@string/preferences_firmware_update_summary" />
+
+        <Preference
+            android:key="pref_reset_web_settings"
+            android:title="@string/preferences_reset_web_settings_title"
+            android:summary="@string/preferences_reset_web_settings_summary" />
+
+        <Preference
+            android:key="pref_firmware_version"
+            android:selectable="false"
+            android:title="@string/preferences_firmware_version_title"
+            android:summary="@string/preferences_firmware_version_unknown" />
+    </PreferenceCategory>
 
     <CheckBoxPreference
         android:defaultValue="false"

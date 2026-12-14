@@ -32,6 +32,9 @@ import java.io.IOException;
 import se.bitcraze.crazyflie.lib.crazyradio.ConnectionData;
 import se.bitcraze.crazyflie.lib.crazyradio.Crazyradio;
 import se.bitcraze.crazyfliecontrol.prefs.SelectConnectionDialogFragment.SelectCrazyflieDialogListener;
+import se.bitcraze.crazyfliecontrol2.DroneWebClient;
+import se.bitcraze.crazyfliecontrol2.MainActivity;
+import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
 import se.bitcraze.crazyfliecontrol2.UsbLinkAndroid;
 import android.annotation.TargetApi;
 import android.app.ActionBar;
@@ -39,11 +42,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener;
 import android.content.pm.ActivityInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
@@ -95,6 +100,8 @@ public class PreferencesActivity extends PreferenceActivity {
     public static final String KEY_PREF_BTN_SCREEN = "pref_btn_screen";
     public static final String KEY_PREF_TOUCH_THRUST_FULL_TRAVEL = "pref_touch_thrust_full_travel";
     public static final String KEY_RUNTIME_ALTITUDE_HOLD_ACTIVE = "runtime_altitude_hold_active";
+    public static final String KEY_RUNTIME_FLIGHT_MODE = "runtime_flight_mode";
+    public static final String KEY_RUNTIME_FIRMWARE_VERSION = "runtime_firmware_version";
     public static final String KEY_PREF_RIGHT_ANALOG_X_AXIS = "pref_right_analog_x_axis";
     public static final String KEY_PREF_RIGHT_ANALOG_Y_AXIS = "pref_right_analog_y_axis";
     public static final String KEY_PREF_LEFT_ANALOG_X_AXIS = "pref_left_analog_x_axis";
@@ -124,6 +131,15 @@ public class PreferencesActivity extends PreferenceActivity {
     public static final String KEY_PREF_CAMERA_FLIP_HORIZONTAL = "pref_camera_flip_horizontal";
     public static final String KEY_PREF_CAMERA_FLIP_VERTICAL = "pref_camera_flip_vertical";
 
+    // Web-UI Synchronized Preferences
+    public static final String KEY_PREF_AUTO_SAVE_LOG = "pref_auto_save_log";
+    public static final String KEY_PREF_SHOW_DETAIL_DIAG = "pref_show_detail_diag";
+    public static final String KEY_PREF_PDCA_LEARNING = "pref_pdca_learning";
+    public static final String KEY_PREF_FIRMWARE_VERSION = "pref_firmware_version";
+    public static final String KEY_PREF_FIRMWARE_UPDATE = "pref_firmware_update";
+    public static final String KEY_PREF_RESET_WEB_SETTINGS = "pref_reset_web_settings";
+    public static final String KEY_REQUEST_OPEN_FIRMWARE_UPDATE = "request_open_firmware_update";
+
     private static final int RADIOCHANNEL_UPPER_LIMIT = 125;
 
     @Override
@@ -133,7 +149,13 @@ public class PreferencesActivity extends PreferenceActivity {
         // Display the fragment as the main content.
         getFragmentManager().beginTransaction().replace(android.R.id.content, new PreferencesFragment()).commit();
 
-        this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        boolean portraitRequested = prefs.getBoolean(MainActivity.PREF_MANUAL_PORTRAIT_MODE, false);
+        if (portraitRequested) {
+            this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } else {
+            this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
 
         setupActionBar();
     }
@@ -173,15 +195,14 @@ public class PreferencesActivity extends PreferenceActivity {
         private PreferenceScreen mAppPreferenceScreen;
         private PreferenceCategory mCameraFlipOptions;
         private boolean mCameraFlipOptionsAttached;
+        private PreferenceCategory mWebSyncCategory;
+        private CheckBoxPreference mPdcaLearningPref;
+        private boolean mPdcaLearningAttached;
+        private Preference mFirmwareVersionPref;
 
         @Override
         public void onCreate(Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
-
-            // Make sure default values are applied.  In a real app, you would
-            // want this in a shared function that is used to retrieve the
-            // SharedPreferences wherever they are needed.
-//            PreferenceManager.setDefaultValues(getActivity(), R.xml.advanced_preferences, false);
 
             // Load the preferences from an XML resource
             addPreferencesFromResource(R.xml.preferences);
@@ -209,6 +230,22 @@ public class PreferencesActivity extends PreferenceActivity {
             mCameraFlipOptions = (PreferenceCategory) findPreference("pref_camera_flip_options");
             mCameraFlipOptionsAttached = mCameraFlipOptions != null;
             setCameraFlipOptionsVisible(mSharedPreferences.getBoolean(KEY_PREF_CAMERA_FLIP_ENABLED, false));
+
+            mWebSyncCategory = (PreferenceCategory) findPreference("pref_web_sync_category");
+            mPdcaLearningPref = (CheckBoxPreference) findPreference(KEY_PREF_PDCA_LEARNING);
+            mPdcaLearningAttached = mPdcaLearningPref != null;
+            mFirmwareVersionPref = findPreference(KEY_PREF_FIRMWARE_VERSION);
+
+            // Hidden by default; displayed ONLY in POSHOLD_MODE (0x02), synchronized with Web UI!
+            int knownFlightMode = mSharedPreferences.getInt(
+                    KEY_RUNTIME_FLIGHT_MODE, PosHoldTelemetry.FLIGHT_MODE_STABILIZE);
+            setPdcaLearningVisible(knownFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+
+            String cachedFwVer = mSharedPreferences.getString(KEY_RUNTIME_FIRMWARE_VERSION, "");
+            if (mFirmwareVersionPref != null && cachedFwVer != null && !cachedFwVer.isEmpty()) {
+                mFirmwareVersionPref.setSummary(cachedFwVer);
+            }
+            probeDroneFeaturesForSettings();
         }
 
         private void setCameraFlipOptionsVisible(boolean visible) {
@@ -222,6 +259,112 @@ public class PreferencesActivity extends PreferenceActivity {
             }
         }
 
+        private void setPdcaLearningVisible(boolean visible) {
+            if (mWebSyncCategory == null || mPdcaLearningPref == null) return;
+            if (visible && !mPdcaLearningAttached) {
+                mWebSyncCategory.addPreference(mPdcaLearningPref);
+                mPdcaLearningAttached = true;
+            } else if (!visible && mPdcaLearningAttached) {
+                mWebSyncCategory.removePreference(mPdcaLearningPref);
+                mPdcaLearningAttached = false;
+            }
+        }
+
+        private void probeDroneFeaturesForSettings() {
+            Thread t = new Thread(() -> {
+                final Activity act = getActivity();
+                if (act == null) return;
+                final PosHoldTelemetry.FeaturesInfo info =
+                        DroneWebClient.fetchDefaultFeaturesBlocking(act, 750);
+                if (info == null) return;
+                mSharedPreferences.edit()
+                        .putInt(KEY_RUNTIME_FLIGHT_MODE, info.flightMode)
+                        .putString(KEY_RUNTIME_FIRMWARE_VERSION,
+                                info.version != null ? info.version : "")
+                        .apply();
+                final Activity uiAct = getActivity();
+                if (uiAct == null) return;
+                uiAct.runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    if (mFirmwareVersionPref != null && info.version != null && !info.version.isEmpty()) {
+                        mFirmwareVersionPref.setSummary(info.version);
+                    }
+                    setPdcaLearningVisible(info.flightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+                });
+            }, "TinyDrone-prefs-features");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        private void syncPdcaLearningToDroneAsync(final boolean enabled) {
+            final Activity act = getActivity();
+            if (act == null) return;
+            Thread t = new Thread(() -> {
+                int mode = mSharedPreferences.getInt(
+                        KEY_RUNTIME_FLIGHT_MODE, PosHoldTelemetry.FLIGHT_MODE_STABILIZE);
+                if (mode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD) return;
+                int cmd = enabled ? PosHoldTelemetry.CMD_PDCA_LEARN_ON
+                                  : PosHoldTelemetry.CMD_PDCA_LEARN_OFF;
+                DroneWebClient.sendDefaultCommandBlocking(act, cmd);
+            }, "TinyDrone-prefs-pdca");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        private void resetWebSyncedSettings() {
+            mSharedPreferences.edit()
+                    .putString(KEY_PREF_ROLLTRIM, "0.0")
+                    .putString(KEY_PREF_PITCHTRIM, "0.0")
+                    .putBoolean(MainActivity.PREF_CAREFREE_MODE, false)
+                    .putBoolean(MainActivity.PREF_YAW_LOCKED, true)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_ENABLED, false)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, true)
+                    .putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, true)
+                    .putBoolean(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL, true)
+                    .putBoolean(KEY_PREF_AUTO_SAVE_LOG, true)
+                    .putBoolean(KEY_PREF_SHOW_DETAIL_DIAG, true)
+                    .putBoolean(KEY_PREF_PDCA_LEARNING, false)
+                    .apply();
+
+            Preference rollPref = findPreference(KEY_PREF_ROLLTRIM);
+            if (rollPref != null) rollPref.setSummary("0.0");
+            Preference pitchPref = findPreference(KEY_PREF_PITCHTRIM);
+            if (pitchPref != null) pitchPref.setSummary("0.0");
+            CheckBoxPreference flipPref = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_ENABLED);
+            if (flipPref != null) flipPref.setChecked(false);
+            CheckBoxPreference flipH = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_HORIZONTAL);
+            if (flipH != null) flipH.setChecked(true);
+            CheckBoxPreference flipV = (CheckBoxPreference) findPreference(KEY_PREF_CAMERA_FLIP_VERTICAL);
+            if (flipV != null) flipV.setChecked(true);
+            setCameraFlipOptionsVisible(false);
+            CheckBoxPreference rotLock = (CheckBoxPreference) findPreference(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL);
+            if (rotLock != null) rotLock.setChecked(true);
+            CheckBoxPreference autoLog = (CheckBoxPreference) findPreference(KEY_PREF_AUTO_SAVE_LOG);
+            if (autoLog != null) autoLog.setChecked(true);
+            CheckBoxPreference showDiag = (CheckBoxPreference) findPreference(KEY_PREF_SHOW_DETAIL_DIAG);
+            if (showDiag != null) showDiag.setChecked(true);
+            if (mPdcaLearningPref != null) mPdcaLearningPref.setChecked(false);
+
+            syncPdcaLearningToDroneAsync(false);
+            Toast.makeText(getActivity(), "设置已恢复默认值", Toast.LENGTH_SHORT).show();
+        }
+
+        private void requestFirmwareUpdatePage() {
+            Activity act = getActivity();
+            if (act == null) return;
+            mSharedPreferences.edit()
+                    .putBoolean(KEY_REQUEST_OPEN_FIRMWARE_UPDATE, true)
+                    .apply();
+            try {
+                Intent browserIntent = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("http://" + DroneWebClient.DEFAULT_HOST + "/update"));
+                startActivity(browserIntent);
+            } catch (Exception e) {
+                Toast.makeText(act, "请在浏览器访问 http://192.168.26.28/update", Toast.LENGTH_LONG).show();
+            }
+            act.finish();
+        }
+
         @Override
         public boolean onPreferenceTreeClick(PreferenceScreen preferenceScreen, Preference preference) {
             if ("pref_origin_project".equals(preference.getKey())) {
@@ -230,6 +373,19 @@ public class PreferencesActivity extends PreferenceActivity {
                         .setMessage(R.string.origin_project_content)
                         .setPositiveButton(android.R.string.ok, null)
                         .show();
+                return true;
+            }
+            if (KEY_PREF_RESET_WEB_SETTINGS.equals(preference.getKey())) {
+                new AlertDialog.Builder(getActivity())
+                        .setTitle(R.string.preferences_reset_web_settings_title)
+                        .setMessage(R.string.preferences_reset_web_settings_summary)
+                        .setPositiveButton(android.R.string.ok, (d, w) -> resetWebSyncedSettings())
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show();
+                return true;
+            }
+            if (KEY_PREF_FIRMWARE_UPDATE.equals(preference.getKey())) {
+                requestFirmwareUpdatePage();
                 return true;
             }
             return super.onPreferenceTreeClick(preferenceScreen, preference);
@@ -266,6 +422,7 @@ public class PreferencesActivity extends PreferenceActivity {
             setSummaryArray(KEY_PREF_MODE, R.string.preferences_mode_defaultValue, R.array.modeEntries, -1);
 
             mDeadzoneDefaultValue = setInitialSummaryAndReturnDefaultValue(KEY_PREF_DEADZONE, R.string.preferences_deadzone_defaultValue);
+            setInitialSummaryAndReturnDefaultValue(KEY_PREF_ROLLTRIM, R.string.preferences_trim_defaultValue);
             setInitialSummaryAndReturnDefaultValue(KEY_PREF_PITCHTRIM, R.string.preferences_trim_defaultValue);
 
             // Controller settings
@@ -344,7 +501,6 @@ public class PreferencesActivity extends PreferenceActivity {
         }
 
         private void checkGyroSensors() {
-            //Test the available sensors
             SensorManager sensorManager = (SensorManager) getActivity().getSystemService(Context.SENSOR_SERVICE);
             CheckBoxPreference pref = (CheckBoxPreference) findPreference(KEY_PREF_USE_GYRO_BOOL);
 
@@ -373,7 +529,7 @@ public class PreferencesActivity extends PreferenceActivity {
                     usbLinkAndroid.initDevice(Crazyradio.CRADIO_VID, Crazyradio.CRADIO_PID);
                     if(usbLinkAndroid.isUsbConnected()) {
                         prefRadioStats.setSummary("Firmware version: " + usbLinkAndroid.getFirmwareVersion() + "\n" +
-                               					  "Serial number: " + usbLinkAndroid.getSerialNumber());
+                                				  "Serial number: " + usbLinkAndroid.getSerialNumber());
                         enableDisableRadioSettings(true);
                     } else{
                         prefRadioStats.setSummary(defaultValue);
@@ -410,6 +566,19 @@ public class PreferencesActivity extends PreferenceActivity {
             if (key.equals(KEY_PREF_CAMERA_FLIP_ENABLED)) {
                 setCameraFlipOptionsVisible(sharedPreferences.getBoolean(key, false));
             }
+            if (key.equals(KEY_RUNTIME_FLIGHT_MODE)) {
+                int mode = sharedPreferences.getInt(KEY_RUNTIME_FLIGHT_MODE,
+                        PosHoldTelemetry.FLIGHT_MODE_STABILIZE);
+                setPdcaLearningVisible(mode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+            }
+            if (key.equals(KEY_PREF_PDCA_LEARNING)) {
+                boolean enabled = sharedPreferences.getBoolean(KEY_PREF_PDCA_LEARNING, false);
+                syncPdcaLearningToDroneAsync(enabled);
+                Toast.makeText(getActivity(),
+                        enabled ? R.string.preferences_pdca_learning_summary_on
+                                : R.string.preferences_pdca_learning_summary_off,
+                        Toast.LENGTH_SHORT).show();
+            }
             // Connection settings
             if (key.equals(KEY_PREF_RADIO_CHANNEL)) {
                 setSummaryInt(key, mRadioChannelDefaultValue, RADIOCHANNEL_UPPER_LIMIT, "Radio channel");
@@ -425,6 +594,12 @@ public class PreferencesActivity extends PreferenceActivity {
             if (key.equals(KEY_PREF_DEADZONE)) {
                 findPreference(key).setSummary(sharedPreferences.getString(key, mDeadzoneDefaultValue));
             }
+            if (key.equals(KEY_PREF_ROLLTRIM) || key.equals(KEY_PREF_PITCHTRIM)) {
+                Preference p = findPreference(key);
+                if (p != null) {
+                    p.setSummary(sharedPreferences.getString(key, "0.0"));
+                }
+            }
 
             // Controller settings
             if (key.equals(KEY_PREF_CONTROLLER)) {
@@ -439,14 +614,13 @@ public class PreferencesActivity extends PreferenceActivity {
                 CheckBoxPreference pref = (CheckBoxPreference) findPreference(key);
                 boolean useGyro = sharedPreferences.getBoolean(key, false);
                 pref.setChecked(useGyro);
-                // automatically activate the screen rotation lock preference
                 CheckBoxPreference screenRotationLock = (CheckBoxPreference) findPreference(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL);
                 if (useGyro) {
                     Toast.makeText(getActivity(), "Activating screen rotation lock...", Toast.LENGTH_LONG).show();
                     screenRotationLock.setSummary("Locked because gyroscope is used as controller.");
                 } else {
                     Toast.makeText(getActivity(), "Deactivating screen rotation lock...", Toast.LENGTH_LONG).show();
-                    screenRotationLock.setSummary("");
+                    screenRotationLock.setSummary(getString(R.string.preferences_screen_rotation_lock_summary));
                 }
                 screenRotationLock.setChecked(useGyro);
                 screenRotationLock.setEnabled(!useGyro);
@@ -556,7 +730,7 @@ public class PreferencesActivity extends PreferenceActivity {
             // App settings
             if (key.equals(KEY_PREF_SCREEN_ROTATION_LOCK_BOOL)) {
                 CheckBoxPreference pref = (CheckBoxPreference) findPreference(key);
-                pref.setChecked(sharedPreferences.getBoolean(key, false));
+                pref.setChecked(sharedPreferences.getBoolean(key, true));
             }
             if (key.equals(KEY_PREF_IMMERSIVE_MODE_BOOL)) {
                 CheckBoxPreference pref = (CheckBoxPreference) findPreference(key);
@@ -582,10 +756,8 @@ public class PreferencesActivity extends PreferenceActivity {
             boolean altitudeHoldActive = mSharedPreferences.getBoolean(
                     KEY_RUNTIME_ALTITUDE_HOLD_ACTIVE, false);
             if (altitudeHoldActive) {
-                // Display the forced runtime value without overwriting the
-                // user's saved manual-mode preference.
                 fullTravel.setPersistent(false);
-                fullTravel.setChecked(true);
+                fullTravel.setChecked(false);
                 fullTravel.setEnabled(false);
             } else {
                 fullTravel.setPersistent(true);
@@ -599,7 +771,9 @@ public class PreferencesActivity extends PreferenceActivity {
         private String setInitialSummaryAndReturnDefaultValue(String pKey, int pRDefaultValue) {
             Preference pref = findPreference(pKey);
             String defaultValue = getResources().getString(pRDefaultValue);
-            pref.setSummary(mSharedPreferences.getString(pKey, defaultValue));
+            if (pref != null) {
+                pref.setSummary(mSharedPreferences.getString(pKey, defaultValue));
+            }
             return defaultValue;
         }
 
@@ -658,6 +832,10 @@ public class PreferencesActivity extends PreferenceActivity {
             getPreferenceScreen().getSharedPreferences().registerOnSharedPreferenceChangeListener(this);
             checkGyroSensors();
             setControllerSpecificPreferences();
+            int mode = mSharedPreferences.getInt(KEY_RUNTIME_FLIGHT_MODE,
+                    PosHoldTelemetry.FLIGHT_MODE_STABILIZE);
+            setPdcaLearningVisible(mode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+            probeDroneFeaturesForSettings();
         }
 
         @Override
@@ -687,10 +865,7 @@ public class PreferencesActivity extends PreferenceActivity {
                         if(!usbLinkAndroid.isUsbConnected()) {
                             throw new IllegalArgumentException("Scanning is only supported with Crazyradio.");
                         }
-                        //For testing purposes only
-//                        return new ConnectionData[0];
                         boolean useSlowScan = true;
-                        //Use slow scan, when Crazyradio firmware version is 0.52 or 0.53
                         float firmwareVersion = usbLinkAndroid.getFirmwareVersion();
                         if(firmwareVersion < 0.5){
                             useSlowScan = true;
@@ -716,18 +891,10 @@ public class PreferencesActivity extends PreferenceActivity {
                     if(mException != null) {
                         Toast.makeText(getActivity(), mException.getMessage(), Toast.LENGTH_SHORT).show();
                     } else {
-                        //TEST DATA for debugging SelectionConnectionDialogFragment (replace with test!)
-//                      result = new ConnectionData[3];
-//                      result[0] = new ConnectionData(13, 2);
-//                      result[1] = new ConnectionData(15, 1);
-//                      result[2] = new ConnectionData(125, 2);
-
                         if (result != null && result.length > 0) {
                             if(result.length > 1){
-                                // let user choose connection, if there is more than one Crazyflie
                                 showSelectConnectionDialog(result);
                             }else{
-                                // use first channel
                                 setRadioChannelAndDatarate(result[0].getChannel(), result[0].getDataRate());
                             }
                         } else {
@@ -738,10 +905,8 @@ public class PreferencesActivity extends PreferenceActivity {
             }.execute();
         }
 
-
         private void showSelectConnectionDialog(final ConnectionData[] result) {
             SelectConnectionDialogFragment selectConnectionDialogFragment = new SelectConnectionDialogFragment();
-            //supply list of Crazyflie connections as arguments
             Bundle args = new Bundle();
             String[] crazyflieArray = new String[result.length];
             for(int i = 0; i < result.length; i++){
@@ -771,15 +936,9 @@ public class PreferencesActivity extends PreferenceActivity {
 
     }
 
-    /**
-     * Set default joystick size according to screen size
-     *
-     * @param context
-     */
     public static void setDefaultJoystickSize(Context context) {
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
 
-        // If no default value exists, set new default value according to screen size
         if(!sharedPreferences.contains(KEY_PREF_JOYSTICK_SIZE)) {
             String defaultValue = getDefaultJoystickSize(context);
             Log.d(LOG_TAG, "Prefs do NOT contain joystick size. Setting new default: " + defaultValue);
@@ -792,9 +951,6 @@ public class PreferencesActivity extends PreferenceActivity {
         }
     }
 
-    /**
-     * Set up the {@link android.app.ActionBar}, if the API is available.
-     */
     @TargetApi(Build.VERSION_CODES.HONEYCOMB)
     private void setupActionBar() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB) {
@@ -815,19 +971,18 @@ public class PreferencesActivity extends PreferenceActivity {
         return super.onOptionsItemSelected(item);
     }
 
-    public static String getDefaultJoystickSize(Context context) {
-        return "78";
-    }
-
-    private static long getScreenSizeInInches(Context context) {
+    private static String getDefaultJoystickSize(Context context) {
+        DisplayMetrics displayMetrics = context.getResources().getDisplayMetrics();
+        float dpWidth = Math.round((displayMetrics.widthPixels / displayMetrics.density) / 2);
         DisplayMetrics dm = new DisplayMetrics();
         ((Activity) context).getWindowManager().getDefaultDisplay().getMetrics(dm);
-        int dens = dm.densityDpi;
-        double wi = (double) dm.widthPixels / (double) dens;
-        double hi = (double) dm.heightPixels / (double) dens;
-        double x = Math.pow(wi, 2);
-        double y = Math.pow(hi, 2);
-        return Math.round(Math.sqrt(x + y));
+        double x = Math.pow(dm.widthPixels/dm.xdpi,2);
+        double y = Math.pow(dm.heightPixels/dm.ydpi,2);
+        double screenInches = Math.sqrt(x+y);
+        double virtThumbstickWidthInches = (screenInches > 5.5) ? 1.7 : 1.5;
+        int dpThumbstick = (int) Math.round(virtThumbstickWidthInches * 160);
+        int ratio = Math.min((int) Math.round((dpThumbstick / dpWidth) * 100), 100);
+        return String.valueOf(ratio);
     }
 
 }

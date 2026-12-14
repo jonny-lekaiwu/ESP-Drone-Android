@@ -28,11 +28,10 @@
 package se.bitcraze.crazyfliecontrol.controller;
 
 import se.bitcraze.crazyfliecontrol2.MainActivity;
-
+import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
 
 /**
  * The AbstractController implements the basic methods of IController class
- *
  */
 public abstract class AbstractController implements IController {
 
@@ -69,13 +68,28 @@ public abstract class AbstractController implements IController {
 
     public void updateFlightData() {
         mActivity.updateFlightData();
-	}
+    }
+
+    protected float getRawThrustAxisInput() {
+        return (mControls.getMode() == 1 || mControls.getMode() == 3)
+                ? mControls.getRightAnalog_Y() : mControls.getLeftAnalog_Y();
+    }
+
+    protected float getRawYawAxisInput() {
+        return (mControls.getMode() == 1 || mControls.getMode() == 2)
+                ? mControls.getLeftAnalog_X() : mControls.getRightAnalog_X();
+    }
 
     /*
      * Thrust value in percent (used in the UI)
      */
     public float getThrust() {
-        float thrust = ((mControls.getMode() == 1 || mControls.getMode() == 3) ? mControls.getRightAnalog_Y() : mControls.getLeftAnalog_Y());
+        int mode = mControls.getRuntimeFlightMode();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            int assisted = getAssistedThrustAbsolute();
+            return (assisted / 65535.0f) * 100.0f;
+        }
+        float thrust = getRawThrustAxisInput();
         if (thrust > mControls.getDeadzone()) {
             return mControls.getMinThrust() + (thrust * mControls.getThrustFactor());
         }
@@ -83,9 +97,13 @@ public abstract class AbstractController implements IController {
     }
 
     /*
-     * Absolute thrust value (gets send to the Crazyflie)
+     * Absolute thrust value (gets sent to the Crazyflie in manual STABILIZE_MODE)
      */
     public float getThrustAbsolute() {
+        int mode = mControls.getRuntimeFlightMode();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return getAssistedThrustAbsolute();
+        }
         float thrust = getThrust();
         if (thrust > 0) {
             return thrust / 100 * MAX_THRUST;
@@ -93,27 +111,65 @@ public abstract class AbstractController implements IController {
         return 0;
     }
 
+    public int getAssistedThrustAbsolute() {
+        return PosHoldTelemetry.computeAssistedThrust(
+                getRawThrustAxisInput(), mControls.getDeadzone());
+    }
+
+    public float getRawStickRollDeg() {
+        float roll = (mControls.getMode() == 1 || mControls.getMode() == 2)
+                ? mControls.getRightAnalog_X() : mControls.getLeftAnalog_X();
+        float factor = PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())
+                ? 15.0f : mControls.getRollPitchFactor();
+        return roll * mControls.getDeadzone(roll) * factor;
+    }
+
+    public float getRawStickPitchDeg() {
+        float pitch = (mControls.getMode() == 1 || mControls.getMode() == 3)
+                ? mControls.getLeftAnalog_Y() : mControls.getRightAnalog_Y();
+        float factor = PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())
+                ? 15.0f : mControls.getRollPitchFactor();
+        return pitch * mControls.getDeadzone(pitch) * factor;
+    }
+
     public float getRoll() {
-        float roll = (mControls.getMode() == 1 || mControls.getMode() == 2) ? mControls.getRightAnalog_X() : mControls.getLeftAnalog_X();
-        return ((roll * mControls.getDeadzone(roll)) + mControls.getRollTrim()) * mControls.getRollPitchFactor();
+        int mode = mControls.getRuntimeFlightMode();
+        float stickDeg = getRawStickRollDeg();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.clampAssistedAngleDeg(
+                    stickDeg, mControls.getRollTrim(), mode, mControls.getRuntimePosHoldPhase());
+        }
+        float maxAngle = Math.max(15.0f, mControls.getRollPitchFactor());
+        return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectiveRollTrimDeg()));
     }
 
     public float getPitch() {
-        float pitch = (mControls.getMode() == 1 || mControls.getMode() == 3) ? mControls.getLeftAnalog_Y() : mControls.getRightAnalog_Y();
-        return ((pitch * mControls.getDeadzone(pitch)) + mControls.getPitchTrim()) * mControls.getRollPitchFactor();
+        int mode = mControls.getRuntimeFlightMode();
+        float stickDeg = getRawStickPitchDeg();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.clampAssistedAngleDeg(
+                    stickDeg, mControls.getPitchTrim(), mode, mControls.getRuntimePosHoldPhase());
+        }
+        float maxAngle = Math.max(15.0f, mControls.getRollPitchFactor());
+        return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectivePitchTrimDeg()));
     }
 
     public float getYaw() {
-        float yaw = 0;
-        yaw = (mControls.getMode() == 1 || mControls.getMode() == 2) ? mControls.getLeftAnalog_X() : mControls.getRightAnalog_X();
-        return yaw * mControls.getYawFactor() * mControls.getDeadzone(yaw);
+        float yaw = getRawYawAxisInput();
+        int mode = mControls.getRuntimeFlightMode();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.computeAssistedYawDegS(
+                    yaw, getRawThrustAxisInput(),
+                    mControls.isYawLocked(), mControls.getRuntimePosHoldPhase(), 90.0f);
+        }
+        if (mControls.isYawLocked()) {
+            return 0.0f;
+        }
+        float maxYaw = (mActivity != null && mActivity.isCarefreeMode())
+                ? 360.0f : mControls.getYawFactor();
+        return yaw * maxYaw * mControls.getDeadzone(yaw);
     }
 
-    /**
-     * Return initial target height by default
-     *
-     * @return
-     */
     public float getTargetHeight() {
         return targetHeight;
     }
@@ -122,11 +178,6 @@ public abstract class AbstractController implements IController {
         this.targetHeight = th;
     }
 
-    /**
-     * Disabled by default
-     *
-     * @return
-     */
     public boolean isHover() {
         return false;
     }

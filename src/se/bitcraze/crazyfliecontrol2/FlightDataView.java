@@ -42,7 +42,6 @@ import se.bitcraze.crazyfliecontrol.controller.TouchController;
 
 /**
  * Compound component that groups together flight data UI elements
- *
  */
 public class FlightDataView extends LinearLayout {
 
@@ -80,7 +79,6 @@ public class FlightDataView extends LinearLayout {
             TextView textView = (TextView) findViewById(textId);
             if (textView != null) textView.setTextSize(12.0f);
         }
-        //initialize
         mTextView_pitch.setText(format(R.string.pitch, 0.0));
         mTextView_roll.setText(format(R.string.roll, 0.0));
         mTextView_thrust.setText(format(R.string.thrust, 0.0));
@@ -90,7 +88,7 @@ public class FlightDataView extends LinearLayout {
     }
 
     public FlightDataView(Context context) {
-      this(context, null);
+        this(context, null);
     }
 
     public void updateFlightData(float pitch, float roll, float thrust, float yaw) {
@@ -119,7 +117,18 @@ public class FlightDataView extends LinearLayout {
         mTextView_fps.setText(format(R.string.video_fps, fps));
     }
 
+    public void setAltitudeHoldCustomText(String badgeText) {
+        if (mTextView_altitudeHold == null) return;
+        if (badgeText == null || badgeText.isEmpty()) {
+            mTextView_altitudeHold.setVisibility(View.GONE);
+            return;
+        }
+        mTextView_altitudeHold.setText(badgeText);
+        mTextView_altitudeHold.setVisibility(View.VISIBLE);
+    }
+
     public void setAltitudeHoldState(int state) {
+        if (mTextView_altitudeHold == null) return;
         int text;
         switch (state) {
             case TouchController.ALT_HOLD_STATE_LOCKED:
@@ -143,6 +152,7 @@ public class FlightDataView extends LinearLayout {
     }
 
     public void setRidOperationState(int state) {
+        if (mTextView_operationState == null) return;
         String value;
         switch (state) {
             case 0x00: value = getResources().getString(R.string.rid_state_not_reported); break;
@@ -161,19 +171,19 @@ public class FlightDataView extends LinearLayout {
                 getResources().getString(R.string.rid_operation_status, value));
     }
 
-    private String format(int identifier, Object o){
+    private String format(int identifier, Object o) {
         return String.format(getResources().getString(identifier), o);
     }
 
     public static double round(double unrounded) {
+        if (Double.isNaN(unrounded) || Double.isInfinite(unrounded)) return 0.0;
         try {
-            BigDecimal bd = new BigDecimal(unrounded);
+            BigDecimal bd = BigDecimal.valueOf(unrounded);
             BigDecimal rounded = bd.setScale(2, BigDecimal.ROUND_HALF_UP);
             return rounded.doubleValue();
         } catch (NumberFormatException nfe) {
             Log.e(LOG_TAG, "unrounded: " + unrounded + ", NumberFormatException: " + nfe);
-            return Double.NaN;
+            return 0.0;
         }
     }
-
 }

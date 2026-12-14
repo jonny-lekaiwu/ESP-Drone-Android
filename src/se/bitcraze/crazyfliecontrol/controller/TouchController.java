@@ -28,17 +28,17 @@
 package se.bitcraze.crazyfliecontrol.controller;
 
 import se.bitcraze.crazyfliecontrol2.MainActivity;
+import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
 
 import com.MobileAnarchy.Android.Widgets.Joystick.JoystickMovedListener;
 import com.MobileAnarchy.Android.Widgets.Joystick.JoystickView;
 
 /**
  * The TouchController uses the on-screen joysticks to control the roll, pitch, yaw and thrust values.
- * The mapping of the axes can be changed with the "mode" setting in the preferences.
  *
- * For example, mode 3 (default) maps roll to the left X-Axis, pitch to the left Y-Axis,
- * yaw to the right X-Axis and thrust to the right Y-Axis.
- *
+ * In ALTHOLD_MODE (0x01) and POSHOLD_MODE (0x02), the throttle joystick spring-returns to center
+ * (AUTO_RETURN_CENTER, neutral = 32767) just like web_remote.html, while STABILIZE_MODE (0x00)
+ * preserves the original manual full-travel / center throttle behavior untouched.
  */
 public class TouchController extends AbstractController {
 
@@ -47,17 +47,11 @@ public class TouchController extends AbstractController {
     public static final int ALT_HOLD_STATE_HOLDING = 2;
     public static final int ALT_HOLD_STATE_ASCENDING = 3;
 
-    private static final float ALT_HOLD_UNLOCK_INPUT = 37768.0f / 65535.0f;
-    private static final int ALT_HOLD_DESCEND_MAX = 27766;
-    private static final int ALT_HOLD_CENTER = 32767;
-    private static final int ALT_HOLD_ASCEND_MIN = 37768;
-
     protected int mMovementRange = 1000;  // "resolution"
 
     protected JoystickView mJoystickViewLeft;
     protected JoystickView mJoystickViewRight;
     private volatile boolean mAltitudeHoldControl;
-    private volatile boolean mAltitudeHoldUnlocked;
 
     public TouchController(Controls controls, MainActivity activity, JoystickView joystickviewLeft, JoystickView joystickviewRight) {
         super(controls, activity);
@@ -70,73 +64,81 @@ public class TouchController extends AbstractController {
 
     private void updateAutoReturnMode() {
         if (mAltitudeHoldControl) {
-            // Match TinyDrone Controller: the altitude-hold throttle stays
-            // exactly where the pilot releases it.
-            setThrustAutoReturnMode(JoystickView.AUTO_RETURN_NONE, false);
+            // Synchronized with Web UI: in both ALTHOLD_MODE and POSHOLD_MODE,
+            // both joysticks spring-return to center (throttle center = 32767).
+            this.mJoystickViewLeft.setAutoReturnMode(JoystickView.AUTO_RETURN_CENTER);
+            this.mJoystickViewLeft.autoReturn(true);
+            this.mJoystickViewRight.setAutoReturnMode(JoystickView.AUTO_RETURN_CENTER);
+            this.mJoystickViewRight.autoReturn(true);
             return;
         }
-        this.mJoystickViewLeft.setAutoReturnMode(isLeftAnalogFullTravelThrust() ? JoystickView.AUTO_RETURN_BOTTOM : JoystickView.AUTO_RETURN_CENTER);
+        this.mJoystickViewLeft.setAutoReturnMode(isLeftAnalogFullTravelThrust()
+                ? JoystickView.AUTO_RETURN_BOTTOM : JoystickView.AUTO_RETURN_CENTER);
         this.mJoystickViewLeft.autoReturn(true);
-        this.mJoystickViewRight.setAutoReturnMode(isRightAnalogFullTravelThrust() ? JoystickView.AUTO_RETURN_BOTTOM : JoystickView.AUTO_RETURN_CENTER);
+        this.mJoystickViewRight.setAutoReturnMode(isRightAnalogFullTravelThrust()
+                ? JoystickView.AUTO_RETURN_BOTTOM : JoystickView.AUTO_RETURN_CENTER);
         this.mJoystickViewRight.autoReturn(true);
     }
 
-    private void setThrustAutoReturnMode(int mode, boolean moveNow) {
-        JoystickView thrustJoystick = isThrustRightAnalog() ? mJoystickViewRight : mJoystickViewLeft;
-        thrustJoystick.setAutoReturnMode(mode);
-        if (moveNow) thrustJoystick.autoReturn(true);
+    public void setAltitudeHoldControl(boolean enabled) {
+        boolean changed = (mAltitudeHoldControl != enabled);
+        mAltitudeHoldControl = enabled;
+        if (changed) {
+            mControls.resetAxisValues();
+            updateAutoReturnMode();
+            updateFlightData();
+        }
     }
 
-    public void setAltitudeHoldControl(boolean enabled) {
-        mAltitudeHoldControl = enabled;
-        mAltitudeHoldUnlocked = false;
-        updateAutoReturnMode();
+    public void centerSticksImmediate() {
+        mControls.resetAxisValues();
+        if (mJoystickViewLeft != null) {
+            if (mAltitudeHoldControl) {
+                mJoystickViewLeft.snapToCenterImmediate();
+            } else {
+                mJoystickViewLeft.autoReturn(true);
+            }
+        }
+        if (mJoystickViewRight != null) {
+            if (mAltitudeHoldControl) {
+                mJoystickViewRight.snapToCenterImmediate();
+            } else {
+                mJoystickViewRight.autoReturn(true);
+            }
+        }
+        updateFlightData();
+    }
+
+    public void setOuterRingPalmRejection(boolean enabled) {
+        if (mJoystickViewLeft != null) {
+            mJoystickViewLeft.setRejectOuterRingTouchDown(enabled);
+        }
+        if (mJoystickViewRight != null) {
+            mJoystickViewRight.setRejectOuterRingTouchDown(enabled);
+        }
     }
 
     public void lockAltitudeHoldAfterLanding() {
         if (!mAltitudeHoldControl) return;
-        mAltitudeHoldUnlocked = false;
+        centerSticksImmediate();
     }
 
     public float getAltitudeHoldThrustAbsolute() {
-        if (!mAltitudeHoldControl || !mAltitudeHoldUnlocked) return 0.0f;
-        float input = isThrustRightAnalog() ? mControls.getRightAnalog_Y() : mControls.getLeftAnalog_Y();
-        float deadzone = mControls.getDeadzone();
-        if (input < -deadzone) {
-            float scale = (input + 1.0f) / (1.0f - deadzone);
-            return Math.max(0.0f, Math.min(1.0f, scale)) * ALT_HOLD_DESCEND_MAX;
-        }
-        if (input > deadzone) {
-            float scale = (input - deadzone) / (1.0f - deadzone);
-            return ALT_HOLD_ASCEND_MIN
-                    + Math.max(0.0f, Math.min(1.0f, scale)) * (65535 - ALT_HOLD_ASCEND_MIN);
-        }
-        return ALT_HOLD_CENTER;
+        if (!mAltitudeHoldControl) return 0.0f;
+        return getAssistedThrustAbsolute();
     }
 
     public boolean isAltitudeHoldCentered() {
-        if (!mAltitudeHoldControl || !mAltitudeHoldUnlocked) return false;
-        float input = isThrustRightAnalog() ? mControls.getRightAnalog_Y() : mControls.getLeftAnalog_Y();
-        return Math.abs(input) <= mControls.getDeadzone();
+        if (!mAltitudeHoldControl) return false;
+        return Math.abs(getRawThrustAxisInput()) <= mControls.getDeadzone();
     }
 
     public int getAltitudeHoldDisplayState() {
-        if (!mAltitudeHoldUnlocked) return ALT_HOLD_STATE_LOCKED;
-        float input = isThrustRightAnalog() ? mControls.getRightAnalog_Y() : mControls.getLeftAnalog_Y();
+        if (!mAltitudeHoldControl) return ALT_HOLD_STATE_LOCKED;
+        float input = getRawThrustAxisInput();
         if (input < -mControls.getDeadzone()) return ALT_HOLD_STATE_DESCENDING;
         if (input > mControls.getDeadzone()) return ALT_HOLD_STATE_ASCENDING;
         return ALT_HOLD_STATE_HOLDING;
-    }
-
-    private float updateAltitudeHoldThrustInput(float tilt, boolean thrustAxis) {
-        if (!thrustAxis || !mAltitudeHoldControl) return tilt;
-        if (!mAltitudeHoldUnlocked) {
-            float fullTravelInput = (tilt + 1.0f) / 2.0f;
-            if (fullTravelInput <= ALT_HOLD_UNLOCK_INPUT) return fullTravelInput;
-            mAltitudeHoldUnlocked = true;
-            setThrustAutoReturnMode(JoystickView.AUTO_RETURN_NONE, false);
-        }
-        return tilt;
     }
 
     @Override
@@ -166,30 +168,26 @@ public class TouchController extends AbstractController {
 
         @Override
         public void OnMoved(float pan, float tilt) {
-            boolean thrustAxis = isThrustRightAnalog();
-            if (mAltitudeHoldControl) {
-                tilt = updateAltitudeHoldThrustInput(tilt, thrustAxis);
-            } else if (isRightAnalogFullTravelThrust()) {
+            if (!mAltitudeHoldControl && isRightAnalogFullTravelThrust()) {
                 tilt = (tilt + 1.0f) / 2.0f;
             }
             mControls.setRightAnalogY(tilt);
-
             mControls.setRightAnalogX(pan);
-
             updateFlightData();
         }
 
         @Override
         public void OnReleased() {
-            // Log.i("Joystick-Right", "Release");
             mControls.setRightAnalogY(0);
             mControls.setRightAnalogX(0);
+            updateFlightData();
         }
 
+        @Override
         public void OnReturnedToCenter() {
-            // Log.i("Joystick-Right", "Center");
             mControls.setRightAnalogY(0);
             mControls.setRightAnalogX(0);
+            updateFlightData();
         }
     };
 
@@ -197,16 +195,11 @@ public class TouchController extends AbstractController {
 
         @Override
         public void OnMoved(float pan, float tilt) {
-            boolean thrustAxis = !isThrustRightAnalog();
-            if (mAltitudeHoldControl) {
-                tilt = updateAltitudeHoldThrustInput(tilt, thrustAxis);
-            } else if (isLeftAnalogFullTravelThrust()) {
+            if (!mAltitudeHoldControl && isLeftAnalogFullTravelThrust()) {
                 tilt = (tilt + 1.0f) / 2.0f;
             }
             mControls.setLeftAnalogY(tilt);
-
             mControls.setLeftAnalogX(pan);
-
             updateFlightData();
         }
 
@@ -214,14 +207,16 @@ public class TouchController extends AbstractController {
         public void OnReleased() {
             mControls.setLeftAnalogY(0);
             mControls.setLeftAnalogX(0);
+            updateFlightData();
         }
 
+        @Override
         public void OnReturnedToCenter() {
             mControls.setLeftAnalogY(0);
             mControls.setLeftAnalogX(0);
+            updateFlightData();
         }
     };
-
 
     public boolean isThrustRightAnalog() {
         return (mControls.getMode() == 1 || mControls.getMode() == 3);
@@ -234,5 +229,4 @@ public class TouchController extends AbstractController {
     public boolean isRightAnalogFullTravelThrust() {
         return mControls.isTouchThrustFullTravel() && isThrustRightAnalog();
     }
-
 }

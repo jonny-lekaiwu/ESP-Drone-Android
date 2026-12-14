@@ -27,9 +27,11 @@
 
 package se.bitcraze.crazyfliecontrol.controller;
 
+import java.util.Locale;
+
 import se.bitcraze.crazyfliecontrol.prefs.PreferencesActivity;
-import se.bitcraze.crazyfliecontrol2.FlightDataView;
 import se.bitcraze.crazyfliecontrol2.MainActivity;
+import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
 import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.widget.Toast;
@@ -38,8 +40,6 @@ import com.tinydrone.android.R;
 
 /**
  * This class encapsulates the common preferences for all types of controllers.
- *
- * TODO: rename Class
  */
 public class Controls {
 
@@ -52,9 +52,9 @@ public class Controls {
     private float mLeft_analog_x;
     private float mLeft_analog_y;
 
-    // Trim values
-    private static final float TRIM_MAX = 0.5f;
-    private static final float TRIM_INCREMENTS = 0.02f;
+    // Trim values in degrees (-5.0° .. +5.0°, step 0.1°, synchronized with Web UI)
+    private static final float TRIM_MAX = 5.0f;
+    private static final float TRIM_INCREMENTS = 0.1f;
     private float mRollTrim;
     private float mPitchTrim;
     private String mTrimDefaultValue;
@@ -93,6 +93,11 @@ public class Controls {
     private String mMaxThrustDefaultValue;
     private String mMinThrustDefaultValue;
 
+    // Live flight mode & assisted phase state synchronized with Web UI
+    private volatile int mRuntimeFlightMode = PosHoldTelemetry.FLIGHT_MODE_STABILIZE;
+    private volatile int mRuntimePosHoldPhase = PosHoldTelemetry.PHASE_GROUND;
+    private volatile boolean mYawLocked = true;
+
     public Controls(MainActivity activity, SharedPreferences preferences) {
         this.mActivity = activity;
         this.mPreferences = preferences;
@@ -104,7 +109,7 @@ public class Controls {
 
         mTrimDefaultValue = res.getString(R.string.preferences_trim_defaultValue);
 
-        mGyroAmplificationDefaultValue = Integer.toString(R.string.preferences_gyro_amp_defaultValue);
+        mGyroAmplificationDefaultValue = res.getString(R.string.preferences_gyro_amp_defaultValue);
 
         mControllerTypeDefaultValue = res.getString(R.string.preferences_controller_defaultValue);
 
@@ -122,13 +127,16 @@ public class Controls {
         this.mMode = Integer.parseInt(mPreferences.getString(PreferencesActivity.KEY_PREF_MODE, mModeDefaultValue));
         this.mDeadzone = Float.parseFloat(mPreferences.getString(PreferencesActivity.KEY_PREF_DEADZONE, mDeadzoneDefaultValue));
 
-        this.mRollTrim = Float.parseFloat(mPreferences.getString(PreferencesActivity.KEY_PREF_ROLLTRIM, mTrimDefaultValue));
-        this.mPitchTrim = Float.parseFloat(mPreferences.getString(PreferencesActivity.KEY_PREF_PITCHTRIM, mTrimDefaultValue));
+        this.mRollTrim = clampTrimDeg(parseFloatSafe(
+                mPreferences.getString(PreferencesActivity.KEY_PREF_ROLLTRIM, mTrimDefaultValue), 0.0f));
+        this.mPitchTrim = clampTrimDeg(parseFloatSafe(
+                mPreferences.getString(PreferencesActivity.KEY_PREF_PITCHTRIM, mTrimDefaultValue), 0.0f));
 
         this.mControllerType = Integer.parseInt(mPreferences.getString(PreferencesActivity.KEY_PREF_CONTROLLER, mControllerTypeDefaultValue));
 
         this.mUseGyro = mPreferences.getBoolean(PreferencesActivity.KEY_PREF_USE_GYRO_BOOL, false);
-        this.mGyroAmplification = Integer.parseInt(mPreferences.getString(PreferencesActivity.KEY_PREF_GYRO_AMP, mGyroAmplificationDefaultValue));
+        this.mGyroAmplification = (int) parseFloatSafe(
+                mPreferences.getString(PreferencesActivity.KEY_PREF_GYRO_AMP, mGyroAmplificationDefaultValue), 2.0f);
 
         this.mTouchThrustFullTravel = mPreferences.getBoolean(PreferencesActivity.KEY_PREF_TOUCH_THRUST_FULL_TRAVEL, true);
 
@@ -151,12 +159,57 @@ public class Controls {
         }
     }
 
+    private static float parseFloatSafe(String s, float fallback) {
+        if (s == null) return fallback;
+        try {
+            return Float.parseFloat(s);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    public static float clampTrimDeg(float deg) {
+        if (Float.isNaN(deg) || Float.isInfinite(deg)) return 0.0f;
+        float clamped = Math.max(-TRIM_MAX, Math.min(TRIM_MAX, deg));
+        return Math.round(clamped * 10.0f) / 10.0f;
+    }
+
+    public void setRuntimeFlightState(int flightMode, int posHoldPhase) {
+        this.mRuntimeFlightMode = flightMode;
+        this.mRuntimePosHoldPhase = posHoldPhase;
+    }
+
+    public int getRuntimeFlightMode() {
+        return mRuntimeFlightMode;
+    }
+
+    public int getRuntimePosHoldPhase() {
+        return mRuntimePosHoldPhase;
+    }
+
+    public void setYawLocked(boolean locked) {
+        this.mYawLocked = locked;
+    }
+
+    public boolean isYawLocked() {
+        return mYawLocked;
+    }
+
     public float getRollTrim() {
         return mRollTrim;
     }
 
     public float getPitchTrim() {
         return mPitchTrim;
+    }
+
+    public float getEffectiveRollTrimDeg() {
+        // In POSHOLD_MODE (0x02), roll/pitch command velocity (deadzone ±1.2°); never add manual trim.
+        return (mRuntimeFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) ? 0.0f : mRollTrim;
+    }
+
+    public float getEffectivePitchTrimDeg() {
+        return (mRuntimeFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) ? 0.0f : mPitchTrim;
     }
 
     public void increaseTrim(String prefKey) {
@@ -180,12 +233,15 @@ public class Controls {
 
         if (increase && axis < TRIM_MAX) {
             axis += TRIM_INCREMENTS;
-        } else if (!increase && axis > (TRIM_MAX * -1)) {
+        } else if (!increase && axis > -TRIM_MAX) {
             axis -= TRIM_INCREMENTS;
         }
+        axis = clampTrimDeg(axis);
 
-        setPreference(prefKey, String.valueOf(axis));
-        Toast.makeText(mActivity, axisName + " Trim: " + FlightDataView.round(axis), Toast.LENGTH_SHORT).show();
+        String formatted = String.format(Locale.US, "%.1f", axis);
+        setPreference(prefKey, formatted);
+        Toast.makeText(mActivity, String.format(Locale.US, "%s微调: %+.1f°", axisName, axis),
+                Toast.LENGTH_SHORT).show();
 
         if (PreferencesActivity.KEY_PREF_ROLLTRIM.equals(prefKey)) {
             mRollTrim = axis;
@@ -197,7 +253,7 @@ public class Controls {
     private void setPreference(String pKey, String pDefaultValue) {
         SharedPreferences.Editor editor = mPreferences.edit();
         editor.putString(pKey, pDefaultValue);
-        editor.commit();
+        editor.apply();
     }
 
     public void resetAxisValues() {
@@ -262,8 +318,6 @@ public class Controls {
         return mLeft_analog_y;
     }
 
-    // TODO: move methods to AbstractController?
-
     public void setRightAnalogX(float right_analog_x) {
         this.mRight_analog_x = right_analog_x;
     }
@@ -300,7 +354,6 @@ public class Controls {
         return mMinThrust;
     }
 
-    // TODO: move methods to Controls?
     public float getRollPitchFactor() {
         return getMaxRollPitchAngle();
     }
@@ -312,7 +365,7 @@ public class Controls {
     public float getThrustFactor() {
         int addThrust = 0;
         if ((getMaxThrust() - getMinThrust()) < 0) {
-            addThrust = 0; // do not allow negative values
+            addThrust = 0;
         } else {
             addThrust = (getMaxThrust() - getMinThrust());
         }

@@ -28,6 +28,7 @@
 package se.bitcraze.crazyfliecontrol.controller;
 
 import se.bitcraze.crazyfliecontrol2.MainActivity;
+import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -40,9 +41,6 @@ import com.MobileAnarchy.Android.Widgets.Joystick.JoystickView;
 /**
  * The GyroscopeController extends the TouchController and uses the gyroscope sensors
  * of the device to control the roll and pitch values.
- * The yaw and thrust values are still controlled by the touch controls according
- * to the chosen "mode" setting.
- *
  */
 public class GyroscopeController extends TouchController {
 
@@ -74,7 +72,6 @@ public class GyroscopeController extends TouchController {
         super.enable();
         if (mSensor != null && mSeListener != null) {
             mSensorManager.registerListener(mSeListener, mSensor, 100000);
-//            mSensorManager.registerListener(mSeListener, mSensor, SensorManager.SENSOR_DELAY_UI);
         }
     }
 
@@ -93,8 +90,6 @@ public class GyroscopeController extends TouchController {
     }
 
     class AccelerometerListener implements SensorEventListener {
-        //It divide back the 90 degree.
-//        private final float AMPLIFICATION = 1.5f;
         private final float AMPLIFICATION = mControls.getGyroAmplification();
 
         @Override
@@ -128,14 +123,13 @@ public class GyroscopeController extends TouchController {
                 }
             }
         }
-
     }
 
     private static final int FROM_RADS_TO_DEGS = -57;
 
     private void update(float[] vectors) {
         int AMP_MAX = 50;
-        int AMPLIFICATION = AMP_MAX / mControls.getGyroAmplification();
+        int AMPLIFICATION = Math.max(1, AMP_MAX / Math.max(1, mControls.getGyroAmplification()));
         float[] rotationMatrix = new float[9];
         SensorManager.getRotationMatrixFromVector(rotationMatrix, vectors);
         int worldAxisX = SensorManager.AXIS_X;
@@ -151,30 +145,45 @@ public class GyroscopeController extends TouchController {
         updateFlightData();
     }
 
-    // overwrite getRoll() and getPitch() to only use values from gyro sensors
+    @Override
     public float getRoll() {
-        float roll = mSensorRoll;
-
-        //Filter the overshoot
-        roll = (float) Math.min(1.0, Math.max(-1, roll+mControls.getRollTrim()));
-
-        return (roll + mControls.getRollTrim()) * mControls.getRollPitchFactor() * mControls.getDeadzone(roll);
+        float normRoll = Math.min(1.0f, Math.max(-1.0f, mSensorRoll));
+        int mode = mControls.getRuntimeFlightMode();
+        float factor = PosHoldTelemetry.isAssistedMode(mode) ? 15.0f : mControls.getRollPitchFactor();
+        float stickDeg = normRoll * mControls.getDeadzone(normRoll) * factor;
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.clampAssistedAngleDeg(
+                    stickDeg, mControls.getRollTrim(), mode, mControls.getRuntimePosHoldPhase());
+        }
+        float maxAngle = Math.max(15.0f, factor);
+        return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectiveRollTrimDeg()));
     }
 
+    @Override
     public float getPitch() {
-        float pitch = mSensorPitch;
-
-        //Filter the overshoot
-        pitch = (float) Math.min(1.0, Math.max(-1, pitch+mControls.getPitchTrim()));
-
-        return (pitch + mControls.getPitchTrim()) * mControls.getRollPitchFactor() * mControls.getDeadzone(pitch);
+        float normPitch = Math.min(1.0f, Math.max(-1.0f, mSensorPitch));
+        int mode = mControls.getRuntimeFlightMode();
+        float factor = PosHoldTelemetry.isAssistedMode(mode) ? 15.0f : mControls.getRollPitchFactor();
+        float stickDeg = normPitch * mControls.getDeadzone(normPitch) * factor;
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.clampAssistedAngleDeg(
+                    stickDeg, mControls.getPitchTrim(), mode, mControls.getRuntimePosHoldPhase());
+        }
+        float maxAngle = Math.max(15.0f, factor);
+        return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectivePitchTrimDeg()));
     }
 
-    // map Yaw to the second touch pad
+    @Override
     public float getYaw() {
-        float yaw = 0;
-        yaw = (mControls.getMode() == 1 || mControls.getMode() == 2) ? mControls.getRightAnalog_X() : mControls.getLeftAnalog_X();
+        float yaw = (mControls.getMode() == 1 || mControls.getMode() == 2)
+                ? mControls.getRightAnalog_X() : mControls.getLeftAnalog_X();
+        int mode = mControls.getRuntimeFlightMode();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return PosHoldTelemetry.computeAssistedYawDegS(
+                    yaw, getRawThrustAxisInput(),
+                    mControls.isYawLocked(), mControls.getRuntimePosHoldPhase(), 90.0f);
+        }
+        if (mControls.isYawLocked()) return 0.0f;
         return yaw * mControls.getYawFactor() * mControls.getDeadzone(yaw);
     }
-
 }

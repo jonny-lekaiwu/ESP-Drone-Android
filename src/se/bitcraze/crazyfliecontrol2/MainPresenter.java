@@ -26,7 +26,6 @@ import se.bitcraze.crazyfliecontrol.console.ConsoleListener;
 import se.bitcraze.crazyfliecontrol.controller.AbstractController;
 import se.bitcraze.crazyfliecontrol.controller.GamepadController;
 import se.bitcraze.crazyfliecontrol.controller.IController;
-import se.bitcraze.crazyfliecontrol.controller.TouchController;
 
 public class MainPresenter {
 
@@ -49,11 +48,7 @@ public class MainPresenter {
     private int mCpuFlash = 0;
     private boolean isZrangerAvailable = false;
     private boolean heightHold = false;
-    private volatile boolean mConnectionFlightModeKnown;
-    private volatile boolean mConnectionUsesAltitudeHold;
-    private int mLastAltitudeHoldDisplayState = -1;
-    private int mLastRidOperationState = 0x00;
-    private boolean mRidAirborneObserved;
+    private volatile int mCurrentFlightMode = PosHoldTelemetry.FLIGHT_MODE_STABILIZE;
 
     private Thread mSendJoystickDataThread;
     private ConsoleListener mConsoleListener;
@@ -66,15 +61,24 @@ public class MainPresenter {
         this.mainActivity = null;
     }
 
+    public boolean isConnected() {
+        return mCrazyflie != null && mCrazyflie.isConnected();
+    }
+
+    public boolean isUdpSession() {
+        return mDriver instanceof EspUdpDriver;
+    }
+
     private ConnectionAdapter crazyflieConnectionAdapter = new ConnectionAdapter() {
 
         @Override
         public void connectionRequested() {
-            mainActivity.showToastie("Connecting ...");
+            if (mainActivity != null) mainActivity.showToastie("Connecting ...");
         }
 
         @Override
         public void connected() {
+            if (mainActivity == null) return;
             mainActivity.showToastie("Connected");
             if (mCrazyflie == null) {
                 mainActivity.setConnectionButtonConnected();
@@ -82,11 +86,11 @@ public class MainPresenter {
             }
             CrtpDriver driver = mCrazyflie.getDriver();
             if (driver instanceof BleLink) {
-                // FIXME: Hack to circumvent BLE reconnect problem
                 mainActivity.setConnectionButtonConnectedBle();
                 mCrazyflie.startConnectionSetup_BLE();
             } else if (driver instanceof EspUdpDriver) {
                 mainActivity.setConnectionButtonConnected();
+                mainActivity.onUdpLinkConnected(true);
                 mCrazyflie.startConnectionSetup_BLE();
             } else {
                 mainActivity.setConnectionButtonConnected();
@@ -95,6 +99,7 @@ public class MainPresenter {
 
         @Override
         public void setupFinished() {
+            if (mainActivity == null || mCrazyflie == null) return;
             mainActivity.ensureVideoReceiver();
             mainActivity.setVideoConnectionExpected(true);
             Param param = mCrazyflie.getParam();
@@ -119,45 +124,52 @@ public class MainPresenter {
                 }
             }
             startSendJoystickDataThread();
+            mainActivity.onControlLinkReady();
         }
 
         @Override
         public void connectionLost(final String msg) {
-            mainActivity.showToastie(msg);
-            mainActivity.setConnectionButtonDisconnected();
+            if (mainActivity != null) {
+                mainActivity.showToastie(msg);
+                mainActivity.setConnectionButtonDisconnected();
+            }
             disconnect();
         }
 
         @Override
         public void connectionFailed(final String msg) {
-            mainActivity.showToastie(msg);
+            if (mainActivity != null) {
+                mainActivity.showToastie(msg);
+            }
             disconnect();
         }
 
         @Override
         public void disconnected() {
-            mainActivity.showToastie("Disconnected");
-            mainActivity.setConnectionButtonDisconnected();
-            mainActivity.disableButtonsAndResetBatteryLevel();
-            mainActivity.setVideoConnectionExpected(false);
+            if (mainActivity != null) {
+                mainActivity.showToastie("Disconnected");
+                mainActivity.setConnectionButtonDisconnected();
+                mainActivity.disableButtonsAndResetBatteryLevel();
+                mainActivity.setVideoConnectionExpected(false);
+                mainActivity.onUdpLinkConnected(false);
+            }
             stopLogConfigs(mDefaultLogConfig);
         }
 
         @Override
         public void linkQualityUpdated(final int quality) {
-            mainActivity.setLinkQualityText(quality + "%");
+            if (mainActivity != null) {
+                mainActivity.setLinkQualityText(quality + "%");
+            }
         }
     };
 
-    // TODO: Replace with specific test for buzzer deck
     private void checkForBuzzerDeck() {
-        //activate buzzer sound button when a CF2 is recognized (a buzzer can not yet be detected separately)
         mCrazyflie.getParam().addParamListener(new ParamListener("cpu", "flash") {
             @Override
             public void updated(String name, Number value) {
                 mCpuFlash = mCrazyflie.getParam().getValue("cpu.flash").intValue();
-                //enable buzzer action button when a CF2 is found (cpu.flash == 1024)
-                if (mCpuFlash == 1024) {
+                if (mCpuFlash == 1024 && mainActivity != null) {
                     mainActivity.setBuzzerSoundButtonEnablement(true);
                 }
                 Log.d(LOG_TAG, "CPU flash: " + mCpuFlash);
@@ -167,13 +179,11 @@ public class MainPresenter {
     }
 
     private void checkForZRanger() {
-        //this should return true when either a zRanger or a flow deck is connected
         mCrazyflie.getParam().addParamListener(new ParamListener("deck", "bcZRanger") {
             @Override
             public void updated(String name, Number value) {
                 isZrangerAvailable = mCrazyflie.getParam().getValue("deck.bcZRanger").intValue() == 1;
-                // TODO: indicate in the UI that the zRanger sensor is installed
-                if (isZrangerAvailable) {
+                if (isZrangerAvailable && mainActivity != null) {
                     mainActivity.showToastie("Found zRanger sensor.");
                 }
                 Log.d(LOG_TAG, "is zRanger installed: " + isZrangerAvailable);
@@ -183,13 +193,11 @@ public class MainPresenter {
     }
 
     private void checkForNoOfRingEffects() {
-        //set number of LED ring effects
         mCrazyflie.getParam().addParamListener(new ParamListener("ring", "neffect") {
             @Override
             public void updated(String name, Number value) {
                 mNoRingEffect = mCrazyflie.getParam().getValue("ring.neffect").intValue();
-                //enable LED ring action buttons only when ring.neffect parameter is set correctly (=> hence it's a CF2 with a LED ring)
-                if (mNoRingEffect > 0) {
+                if (mNoRingEffect > 0 && mainActivity != null) {
                     mainActivity.setRingEffectButtonEnablement(true);
                     mainActivity.setHeadlightButtonEnablement(true);
                 }
@@ -205,10 +213,23 @@ public class MainPresenter {
         }
     }
 
+    public void sendNeutralAssistedSetpointNow() {
+        if (mCrazyflie == null || mainActivity == null) return;
+        boolean xmode = mainActivity.getControls() != null && mainActivity.getControls().isXmode();
+        boolean carefree = (mCurrentFlightMode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
+                && mainActivity.isCarefreeMode();
+        sendPacket(new CommanderPacket(
+                0.0f, 0.0f, 0.0f, (char) PosHoldTelemetry.ALT_HOLD_CENTER, xmode, carefree));
+    }
+
     /**
-     * Start thread to periodically send commands containing the user input
+     * Start thread to periodically send commands containing the user input (50 Hz)
      */
     private void startSendJoystickDataThread() {
+        if (mSendJoystickDataThread != null) {
+            mSendJoystickDataThread.interrupt();
+            mSendJoystickDataThread = null;
+        }
         mSendJoystickDataThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -218,26 +239,25 @@ public class MainPresenter {
                         Log.d(LOG_TAG, "SendJoystickDataThread: controller is null.");
                         break;
                     }
+                    int mode = mCurrentFlightMode;
+                    boolean assisted = PosHoldTelemetry.isAssistedMode(mode);
                     float roll = controller.getRoll();
                     float pitch = controller.getPitch();
                     float yaw = controller.getYaw();
                     float thrustAbsolute = controller.getThrustAbsolute();
-                    if (mConnectionUsesAltitudeHold && controller instanceof TouchController) {
-                        TouchController touchController = (TouchController) controller;
-                        thrustAbsolute = touchController.getAltitudeHoldThrustAbsolute();
-                        int displayState = touchController.getAltitudeHoldDisplayState();
-                        if (displayState != mLastAltitudeHoldDisplayState) {
-                            mLastAltitudeHoldDisplayState = displayState;
-                            mainActivity.setAltitudeHoldState(displayState);
-                        }
+                    if (assisted && controller instanceof AbstractController) {
+                        thrustAbsolute = ((AbstractController) controller).getAssistedThrustAbsolute();
                     }
                     boolean xmode = mainActivity.getControls().isXmode();
+                    boolean carefree = (mode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
+                            && mainActivity.isCarefreeMode();
                     if (heightHold) {
                         float targetHeight = controller.getTargetHeight();
                         sendPacket(new ZDistancePacket(roll, pitch, yaw, targetHeight));
                     } else {
-                        sendPacket(new CommanderPacket(roll, pitch, yaw, (char) thrustAbsolute,
-                                xmode, mainActivity.isCarefreeMode()));
+                        int thrInt = Math.max(0, Math.min(65535, Math.round(thrustAbsolute)));
+                        sendPacket(new CommanderPacket(roll, pitch, yaw, (char) thrInt,
+                                xmode, carefree));
                     }
                     try {
                         Thread.sleep(20);
@@ -253,7 +273,6 @@ public class MainPresenter {
 
     public void connectCrazyradio(int radioChannel, int radioDatarate, File mCacheDir) {
         Log.d(LOG_TAG, "connectCrazyradio()");
-        // ensure previous link is disconnected
         disconnect();
         mDriver = null;
         try {
@@ -274,7 +293,6 @@ public class MainPresenter {
         disconnect();
         resetFlightTelemetryState();
         TinyDroneLog.write("PRESENTER", "Previous connection disconnected");
-        mDriver = null;
         mDriver = new EspUdpDriver(mainActivity);
         TinyDroneLog.write("PRESENTER", "EspUdpDriver constructed");
         connect(cacheDir, null);
@@ -282,7 +300,6 @@ public class MainPresenter {
 
     public void connectBle(boolean writeWithResponse, File mCacheDir) {
         Log.d(LOG_TAG, "connectBle()");
-        // ensure previous link is disconnected
         disconnect();
         mDriver = null;
         mDriver = new BleLink(mainActivity, writeWithResponse);
@@ -292,23 +309,20 @@ public class MainPresenter {
     private void connect(File mCacheDir, ConnectionData connectionData) {
         if (mDriver != null) {
             TinyDroneLog.write("PRESENTER", "Creating Crazyflie and starting driver connection");
-            // add listener for connection status
             mDriver.addConnectionListener(crazyflieConnectionAdapter);
 
             mCrazyflie = new Crazyflie(mDriver, mCacheDir);
             if (mDriver instanceof RadioDriver) {
                 mCrazyflie.setConnectionData(connectionData);
             }
-            // connect
             mCrazyflie.connect();
 
-            // add console listener
             if (mCrazyflie != null) {
                 mConsoleListener = new ConsoleListener();
                 mConsoleListener.setMainActivity(mainActivity);
                 mCrazyflie.addDataListener(mConsoleListener);
             }
-        } else {
+        } else if (mainActivity != null) {
             mainActivity.showToastie("Cannot connect: Crazyradio not attached and Bluetooth LE not available");
         }
     }
@@ -323,8 +337,6 @@ public class MainPresenter {
             if (recorder != null) recorder.recording = false;
         }
         Log.d(LOG_TAG, "disconnect()");
-        resetFlightTelemetryState();
-        // kill sendJoystickDataThread first to avoid NPE
         if (mSendJoystickDataThread != null) {
             mSendJoystickDataThread.interrupt();
             mSendJoystickDataThread = null;
@@ -340,77 +352,56 @@ public class MainPresenter {
             mDriver.removeConnectionListener(crazyflieConnectionAdapter);
         }
 
-        // link quality is not available when there is no active connection
-        mainActivity.setLinkQualityText("N/A");
+        resetFlightTelemetryState();
+        if (mainActivity != null) {
+            mainActivity.onUdpLinkConnected(false);
+            mainActivity.setLinkQualityText("N/A");
+        }
+    }
+
+    public void updateRuntimeFlightMode(int flightMode) {
+        mCurrentFlightMode = flightMode;
     }
 
     public void onFlightTelemetry(int flightMode, int ridOperationState) {
-        if (!mConnectionFlightModeKnown) {
-            mConnectionFlightModeKnown = true;
-            mConnectionUsesAltitudeHold = flightMode == 0x01 || flightMode == 0x02;
-            mainActivity.configureAltitudeHoldControl(mConnectionUsesAltitudeHold);
+        mCurrentFlightMode = flightMode;
+        if (mainActivity != null) {
+            mainActivity.onLegacyUdpFlightTelemetry(flightMode, ridOperationState);
         }
-        mainActivity.setRidOperationState(ridOperationState);
-        if (ridOperationState == 0x02) {
-            mRidAirborneObserved = true;
-        } else if (ridOperationState == 0x01 &&
-                mRidAirborneObserved && mLastRidOperationState != 0x01) {
-            mRidAirborneObserved = false;
-            if (mConnectionUsesAltitudeHold) {
-                mLastAltitudeHoldDisplayState = TouchController.ALT_HOLD_STATE_LOCKED;
-                mainActivity.lockAltitudeHoldAfterLanding();
-            }
-        }
-        mLastRidOperationState = ridOperationState;
     }
 
     private void resetFlightTelemetryState() {
-        mConnectionFlightModeKnown = false;
-        mConnectionUsesAltitudeHold = false;
-        mLastAltitudeHoldDisplayState = -1;
-        mLastRidOperationState = 0x00;
-        mRidAirborneObserved = false;
         if (mainActivity != null) {
-            mainActivity.configureAltitudeHoldControl(false);
-            mainActivity.setAltitudeHoldState(-1);
-            mainActivity.setRidOperationState(0x00);
-            mainActivity.setRelativeHeight(Float.NaN);
+            mainActivity.onConnectionReset();
         }
     }
 
     public void enableAltHoldMode(boolean hover) {
-        // For safety reasons, altHold mode is only supported when the Crazyradio and a game pad are used
         if (mCrazyflie != null && mCrazyflie.getDriver() instanceof RadioDriver && mainActivity.getController() instanceof GamepadController) {
             if (isZrangerAvailable) {
                 heightHold = hover;
-                // reset target height, when hover is deactivated
                 if (!hover) {
                     ((GamepadController) mainActivity.getController()).setTargetHeight(AbstractController.INITIAL_TARGET_HEIGHT);
                 }
             } else {
-//                Log.i(LOG_TAG, "flightmode.althold: getThrust(): " + mController.getThrustAbsolute());
                 mCrazyflie.setParamValue("flightmode.althold", hover ? 1 : 0);
             }
         }
     }
 
-    //TODO: make runAltAction more universal
     public void runAltAction(String action) {
         Log.i(LOG_TAG, "runAltAction: " + action);
         if (mCrazyflie != null) {
             if ("ring.headlightEnable".equalsIgnoreCase(action)) {
-                // Toggle LED ring headlight
                 mHeadlightToggle = !mHeadlightToggle;
                 mCrazyflie.setParamValue(action, mHeadlightToggle ? 1 : 0);
-                mainActivity.toggleHeadlightButtonColor(mHeadlightToggle);
+                if (mainActivity != null) mainActivity.toggleHeadlightButtonColor(mHeadlightToggle);
             } else if ("ring.effect".equalsIgnoreCase(action)) {
-                // Cycle through LED ring effects
                 Log.i(LOG_TAG, "Ring effect: " + mRingEffect);
                 mCrazyflie.setParamValue(action, mRingEffect);
                 mRingEffect++;
                 mRingEffect = (mRingEffect > mNoRingEffect) ? 0 : mRingEffect;
             } else if (action.startsWith("sound.effect")) {
-                // Toggle buzzer deck sound effect
                 String[] split = action.split(":");
                 Log.i(LOG_TAG, "Sound effect: " + split[1]);
                 mCrazyflie.setParamValue(split[0], mSoundToggle ? Integer.parseInt(split[1]) : 0);
@@ -430,15 +421,11 @@ public class MainPresenter {
         public void logDataReceived(LogConfig logConfig, Map<String, Number> data, int timestamp) {
             super.logDataReceived(logConfig, data, timestamp);
 
-            if ("Standard".equals(logConfig.getName())) {
+            if ("Standard".equals(logConfig.getName()) && mainActivity != null) {
                 final float battery = (float) data.get("pm.vbat");
                 mainActivity.setBatteryLevel(battery);
             }
-            for (Map.Entry<String, Number> entry : data.entrySet()) {
-                Log.d(LOG_TAG, "\t Name: " + entry.getKey() + ", data: " + entry.getValue());
-            }
         }
-
     };
 
     private LogConfig createDefaultLogConfig() {
@@ -447,35 +434,15 @@ public class MainPresenter {
         return logConfigStandard;
     }
 
-    /**
-     * Start logging config
-     */
     private void startLogConfigs(LogConfig logConfig) {
-        if (mLogg == null) {
-            Log.e(LOG_TAG, "startLogConfigs: mLogg was null!!");
-            return;
-        }
-        if (logConfig == null) {
-            Log.e(LOG_TAG, "startLogConfigs: Logg was null!!");
-            return;
-        }
+        if (mLogg == null || logConfig == null) return;
         mLogg.addLogListener(standardLogAdapter);
         mLogg.addConfig(logConfig);
         mLogg.start(logConfig);
     }
 
-    /**
-     * Stop logging config
-     */
     private void stopLogConfigs(LogConfig logConfig) {
-        if (mLogg == null) {
-            Log.e(LOG_TAG, "stopLogConfigs: mLogg was null!!");
-            return;
-        }
-        if (logConfig == null) {
-            Log.e(LOG_TAG, "stopLogConfigs: Logg was null!!");
-            return;
-        }
+        if (mLogg == null || logConfig == null) return;
         mLogg.stop(logConfig);
         mLogg.delete(logConfig);
         mLogg.removeLogListener(standardLogAdapter);

@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -83,10 +82,7 @@ public class JoystickView extends View {
 
     private boolean verticalLocked = false;
     private boolean horizontalLocked = false;
-
-    // =========================================
-    // Constructors
-    // =========================================
+    private boolean rejectOuterRingTouchDown = false;
 
     public JoystickView(Context context) {
         super(context);
@@ -102,10 +98,6 @@ public class JoystickView extends View {
         super(context, attrs, defStyle);
         initJoystickView();
     }
-
-    // =========================================
-    // Initialization
-    // =========================================
 
     private void initJoystickView() {
         setFocusable(true);
@@ -137,6 +129,10 @@ public class JoystickView extends View {
         this.autoReturnMode = autoReturnMode;
     }
 
+    public void setRejectOuterRingTouchDown(boolean reject) {
+        this.rejectOuterRingTouchDown = reject;
+    }
+
     private void setUserCoordinateSystem(int userCoordinateSystem) {
         if (userCoordinateSystem < COORDINATE_CARTESIAN || movementConstraint > COORDINATE_DIFFERENTIAL) {
             Log.e(TAG, "invalid value for userCoordinateSystem");
@@ -165,16 +161,9 @@ public class JoystickView extends View {
         this.moveListener = listener;
     }
 
-    // =========================================
-    // Drawing Functionality
-    // =========================================
-
-    // onSizeChanged?
-
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        // Here we make sure that we have a perfect circle
         int measuredWidth = measure(widthMeasureSpec);
         int measuredHeight = measure(heightMeasureSpec);
         setMeasuredDimension(measuredWidth, measuredHeight);
@@ -188,23 +177,21 @@ public class JoystickView extends View {
         int height = getMeasuredHeight();
         int size = Math.min(width, height);
 
-        size = Math.round(size*prefRatio);
+        size = Math.round(size * prefRatio);
 
         dimX = size;
         dimY = size;
 
-        if (!isLeft && (width > size)){
-            //add x offset to right joystick when size is smaller than width
-            circleCenterX = (width-size) + (size / 2);
-            setTouchOffsetX(width-size);
+        if (!isLeft && (width > size)) {
+            circleCenterX = (width - size) + (size / 2);
+            setTouchOffsetX(width - size);
         } else {
             circleCenterX = size / 2;
             setTouchOffsetX(0);
         }
         if (height > size) {
-            //add y offset to joystick when size is smaller than height
-            circleCenterY = (height-size) + (size / 2);
-            setTouchOffsetY(height-size);
+            circleCenterY = (height - size) + (size / 2);
+            setTouchOffsetY(height - size);
         } else {
             circleCenterY = size / 2;
             setTouchOffsetY(0);
@@ -215,54 +202,40 @@ public class JoystickView extends View {
         handleInnerBoundaries = handleRadius;
         float oldMovementRadius = movementRadius;
         movementRadius = (size / 2) - handleInnerBoundaries;
-        if(oldMovementRadius != movementRadius) {
+        if (oldMovementRadius != movementRadius) {
             autoReturn(true);
         }
     }
 
     private int measure(int measureSpec) {
-        int result = 0;
-        // Decode the measurement specifications.
         int specMode = MeasureSpec.getMode(measureSpec);
         int specSize = MeasureSpec.getSize(measureSpec);
         if (specMode == MeasureSpec.UNSPECIFIED) {
-            // Return a default size of 200 if no bounds are specified.
-            result = 200;
-        } else {
-            // As you want to fill the available space always return the full available bounds.
-            result = specSize;
+            return 200;
         }
-        return result;
+        return specSize;
     }
 
-    public void setPreferences(SharedPreferences prefs){
+    public void setPreferences(SharedPreferences prefs) {
         prefRatio = Float.parseFloat(prefs.getString(PreferencesActivity.KEY_PREF_JOYSTICK_SIZE, "100"));
-        prefRatio/=100.0;
+        prefRatio /= 100.0f;
         requestLayout();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-//        canvas.save();
-        // Draw the background
         canvas.drawCircle(circleCenterX, circleCenterY, bgRadius, bgPaint);
 
-        // Draw the handle
         handleX = touchX + circleCenterX;
         handleY = touchY + circleCenterY;
         canvas.drawCircle(handleX, handleY, handleRadius, handlePaint);
-        // Log.d(TAG, String.format("touch(%f,%f)", touchX, touchY));
-        // Log.d(TAG, String.format("onDraw(%.1f,%.1f)\n\n", handleX, handleY));
-//        canvas.restore();
     }
 
-    // Constrain touch within a box
     private void constrainBox() {
         touchX = Math.max(Math.min(touchX, movementRadius), -movementRadius);
         touchY = Math.max(Math.min(touchY, movementRadius), -movementRadius);
     }
 
-    // Constrain touch within a circle
     private void constrainCircle() {
         float diffX = touchX;
         float diffY = touchY;
@@ -277,6 +250,20 @@ public class JoystickView extends View {
         this.pointerId = id;
     }
 
+    private boolean acceptsInitialTouch(float x, float y) {
+        if (!(x >= offsetX && x < offsetX + dimX && y >= offsetY && y < offsetY + dimY)) {
+            return false;
+        }
+        if (rejectOuterRingTouchDown && bgRadius > 0) {
+            float dx = (x - circleCenterX) / (float) bgRadius;
+            float dy = (y - circleCenterY) / (float) bgRadius;
+            if (Math.hypot(dx, dy) > 0.65) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         final int action = ev.getAction();
@@ -287,7 +274,6 @@ public class JoystickView extends View {
         case MotionEvent.ACTION_CANCEL:
         case MotionEvent.ACTION_UP: {
             if (pointerId != INVALID_POINTER_ID) {
-                // Log.d(TAG, "ACTION_UP");
                 autoReturn(false);
                 setPointerId(INVALID_POINTER_ID);
             }
@@ -298,7 +284,6 @@ public class JoystickView extends View {
                 final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
                 final int pointerId = ev.getPointerId(pointerIndex);
                 if (pointerId == this.pointerId) {
-                    // Log.d(TAG, "ACTION_POINTER_UP: " + pointerId);
                     autoReturn(false);
                     setPointerId(INVALID_POINTER_ID);
                     return true;
@@ -308,11 +293,10 @@ public class JoystickView extends View {
         }
         case MotionEvent.ACTION_DOWN: {
             if (pointerId == INVALID_POINTER_ID) {
-                int x = (int) ev.getX();
-                int y = (int) ev.getY();
-                if (x >= offsetX && x < offsetX + dimX && y >= offsetY && y < offsetY + dimY) {
+                float x = ev.getX();
+                float y = ev.getY();
+                if (acceptsInitialTouch(x, y)) {
                     setPointerId(ev.getPointerId(0));
-                    // Log.d(TAG, "ACTION_DOWN: " + getPointerId());
                     return true;
                 }
             }
@@ -322,10 +306,9 @@ public class JoystickView extends View {
             if (pointerId == INVALID_POINTER_ID) {
                 final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
                 final int pointerId = ev.getPointerId(pointerIndex);
-                int x = (int) ev.getX(pointerIndex);
-                int y = (int) ev.getY(pointerIndex);
-                if (x >= offsetX && x < offsetX + dimX && y >= offsetY && y < offsetY + dimY) {
-                    // Log.d(TAG, "ACTION_POINTER_DOWN: " + pointerId);
+                float x = ev.getX(pointerIndex);
+                float y = ev.getY(pointerIndex);
+                if (acceptsInitialTouch(x, y)) {
                     setPointerId(pointerId);
                     return true;
                 }
@@ -339,14 +322,13 @@ public class JoystickView extends View {
     private boolean processMoveEvent(MotionEvent ev) {
         if (pointerId != INVALID_POINTER_ID) {
             final int pointerIndex = ev.findPointerIndex(pointerId);
+            if (pointerIndex < 0) return false;
 
-            // Translate touch position to center of view
             float x = ev.getX(pointerIndex);
             touchX = horizontalLocked ? 0 : x - circleCenterX;
             float y = ev.getY(pointerIndex);
             touchY = verticalLocked ? 0 : y - circleCenterY;
 
-            // Log.d(TAG, String.format("ACTION_MOVE: (%03.0f, %03.0f) => (%03.0f, %03.0f)", x, y, touchX, touchY));
             reportOnMoved();
             invalidate();
             return true;
@@ -367,22 +349,23 @@ public class JoystickView extends View {
             if (rx || ry) {
                 this.reportX = touchX;
                 this.reportY = touchY;
-
-                // Log.d(TAG, String.format("moveListener.OnMoved(%d,%d)", (int)userX, (int)userY));
                 moveListener.OnMoved(userX, userY);
             }
         }
     }
 
     private void calcUserCoordinates() {
-        // First convert to cartesian coordinates
+        if (movementRadius <= 0) {
+            userX = 0;
+            userY = 0;
+            return;
+        }
         cartX = (int) (touchX / movementRadius * movementRange);
         cartY = (int) (touchY / movementRadius * movementRange);
 
         radial = Math.sqrt((cartX * cartX) + (cartY * cartY));
         angle = Math.atan2(cartY, cartX);
 
-        // Invert Y axis by default
         cartY *= -1;
 
         if (userCoordinateSystem == COORDINATE_CARTESIAN) {
@@ -392,20 +375,27 @@ public class JoystickView extends View {
             userX = cartY + cartX / 4;
             userY = cartY - cartX / 4;
 
-            if (userX < -movementRange) {
-                userX = (int) -movementRange;
-            }
-            if (userX > movementRange) {
-                userX = (int) movementRange;
-            }
-            if (userY < -movementRange) {
-                userY = (int) -movementRange;
-            }
-            if (userY > movementRange) {
-                userY = (int) movementRange;
-            }
+            if (userX < -movementRange) userX = (int) -movementRange;
+            if (userX > movementRange) userX = (int) movementRange;
+            if (userY < -movementRange) userY = (int) -movementRange;
+            if (userY > movementRange) userY = (int) movementRange;
         }
+    }
 
+    public void snapToCenterImmediate() {
+        pointerId = INVALID_POINTER_ID;
+        ++autoReturnSequenceNum;
+        touchX = 0;
+        touchY = 0;
+        reportX = 0;
+        reportY = 0;
+        userX = 0;
+        userY = 0;
+        if (moveListener != null) {
+            moveListener.OnReleased();
+            moveListener.OnReturnedToCenter();
+        }
+        invalidate();
     }
 
     public void autoReturn(boolean immediate) {
@@ -422,7 +412,7 @@ public class JoystickView extends View {
                 final int j = i;
                 postDelayed(new Runnable() {
                     public void run() {
-                        if(thisAutoReturnSequence != autoReturnSequenceNum) {
+                        if (thisAutoReturnSequence != autoReturnSequenceNum) {
                             return;
                         }
 

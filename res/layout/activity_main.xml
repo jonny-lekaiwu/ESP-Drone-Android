@@ -1,4 +1,5 @@
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root_layout"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
@@ -13,21 +14,20 @@
         android:layout_marginStart="10dp"
         android:layout_marginLeft="10dp"
         android:layout_marginTop="5dp"
-        android:layout_marginEnd="0dp"
-        android:layout_marginRight="0dp"
         android:contentDescription="@string/batteryIconContentDescription"
         android:labelFor="@+id/battery_text"
         android:src="@drawable/ic_battery_std_black_18dp" />
 
     <TextView
         android:id="@+id/battery_text"
-        android:layout_width="35dp"
+        android:layout_width="wrap_content"
+        android:minWidth="42dp"
         android:layout_height="wrap_content"
         android:layout_alignBottom="@+id/battery_icon"
         android:layout_toEndOf="@+id/battery_icon"
         android:layout_toRightOf="@+id/battery_icon"
         android:gravity="end"
-        android:text="@string/battery_text"
+        android:text="@string/battery_text_placeholder"
         android:textAlignment="viewEnd"
         android:textAppearance="?android:attr/textAppearanceSmall" />
 
@@ -58,7 +58,6 @@
         android:textAlignment="viewEnd"
         android:textAppearance="?android:attr/textAppearanceSmall" />
 
-
     <ImageButton
         android:id="@+id/imageButton_connect"
         android:layout_width="wrap_content"
@@ -69,12 +68,12 @@
         android:layout_marginTop="5dp"
         android:layout_marginEnd="6dp"
         android:layout_marginRight="6dp"
-        android:layout_marginBottom="5dp"
+        android:layout_marginBottom="4dp"
         android:layout_toStartOf="@+id/imageButton_settings"
         android:layout_toLeftOf="@+id/imageButton_settings"
         android:background="@drawable/custom_button"
         android:contentDescription="@string/menu_connect_ContentDescription"
-        android:elevation="2dp"
+        android:elevation="4dp"
         android:src="@drawable/ic_action_import_export" />
 
     <ImageButton
@@ -89,21 +88,21 @@
         android:layout_marginTop="5dp"
         android:layout_marginEnd="10dp"
         android:layout_marginRight="10dp"
-        android:layout_marginBottom="5dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/custom_button"
         android:contentDescription="@string/menu_preferences_ContentDescription"
-        android:elevation="2dp"
+        android:elevation="4dp"
         android:src="@drawable/ic_action_settings_light" />
 
     <Button
         android:id="@+id/button_flight_diagnostics"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:minHeight="48dp"
+        android:minHeight="40dp"
         android:layout_below="@id/imageButton_settings"
         android:layout_alignEnd="@id/imageButton_settings"
         android:layout_alignRight="@id/imageButton_settings"
-        android:elevation="2dp"
+        android:elevation="4dp"
         android:text="@string/flight_diagnostics_title"
         android:visibility="gone" />
 
@@ -189,6 +188,28 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/poshold_diag"
+        android:layout_width="wrap_content"
+        android:maxWidth="316dp"
+        android:layout_height="wrap_content"
+        android:layout_alignTop="@id/video_view"
+        android:layout_centerHorizontal="true"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/poshold_diag_bg"
+        android:ellipsize="end"
+        android:paddingLeft="7dp"
+        android:paddingTop="2dp"
+        android:paddingRight="7dp"
+        android:paddingBottom="2dp"
+        android:singleLine="true"
+        android:text="@string/poshold_diag_placeholder"
+        android:textColor="#BFE4FF"
+        android:textSize="9.5sp"
+        android:typeface="monospace"
+        android:elevation="5dp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/flight_status_row"
         android:layout_width="wrap_content"
@@ -204,7 +225,7 @@
             android:layout_height="wrap_content"
             android:text="@string/rid_operation_status_initial"
             android:textAppearance="?android:attr/textAppearanceSmall"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/altitude_hold_status"
@@ -214,15 +235,198 @@
             android:layout_marginLeft="8dp"
             android:text="@string/altitude_hold_locked"
             android:textAppearance="?android:attr/textAppearanceSmall"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:visibility="gone" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/poshold_status_banner"
+        android:layout_width="wrap_content"
+        android:maxWidth="360dp"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/poshold_status_bg"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:paddingLeft="12dp"
+        android:paddingTop="3dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="3dp"
+        android:singleLine="true"
+        android:text="@string/poshold_status_initial"
+        android:textColor="#DCE5EC"
+        android:textSize="10.5sp"
+        android:elevation="5dp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/quick_toggles_row"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/battery_icon"
+        android:layout_alignParentStart="true"
+        android:layout_alignParentLeft="true"
+        android:layout_marginStart="10dp"
+        android:layout_marginLeft="10dp"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:elevation="5dp">
+
+        <ImageButton
+            android:id="@+id/joystick_left_hlock"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/custom_button"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_horizontal" />
+
+        <TextView
+            android:id="@+id/carefree_mode_toggle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginLeft="6dp"
+            android:background="@drawable/custom_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/carefree_mode_short"
+            android:textColor="#000000"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/camera_flip_toggle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginLeft="6dp"
+            android:background="@drawable/custom_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/camera_flip_short"
+            android:textColor="#000000"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/orientation_toggle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginLeft="6dp"
+            android:background="@drawable/custom_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/orientation_portrait_short"
+            android:textColor="#000000"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Assisted Flight Left Dock (解锁怠速 / 一键起飞 / 一键降落) -->
+    <LinearLayout
+        android:id="@+id/poshold_left_dock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/quick_toggles_row"
+        android:layout_alignParentStart="true"
+        android:layout_alignParentLeft="true"
+        android:layout_marginStart="8dp"
+        android:layout_marginLeft="8dp"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal"
+        android:elevation="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/ph_idle_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="29dp"
+            android:background="@drawable/poshold_btn_idle"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
+            android:text="@string/poshold_btn_idle"
+            android:textColor="#FFD97D"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/ph_takeoff_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="29dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginLeft="5dp"
+            android:background="@drawable/poshold_btn_takeoff"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
+            android:text="@string/poshold_btn_takeoff"
+            android:textColor="#8AF0AE"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/ph_land_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="29dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginLeft="5dp"
+            android:background="@drawable/poshold_btn_land"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
+            android:text="@string/poshold_btn_land"
+            android:textColor="#A7D8FF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Assisted Flight Right Dock (急停 / 解除急停) -->
+    <LinearLayout
+        android:id="@+id/poshold_right_dock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/imageButton_connect"
+        android:layout_alignParentEnd="true"
+        android:layout_alignParentRight="true"
+        android:layout_marginEnd="14dp"
+        android:layout_marginRight="14dp"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:elevation="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/ph_estop_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="29dp"
+            android:background="@drawable/poshold_btn_estop"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:text="@string/poshold_btn_estop"
+            android:textColor="#FFB3B3"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <com.MobileAnarchy.Android.Widgets.Joystick.JoystickView
         android:id="@+id/joystick_left"
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
-        android:layout_below="@+id/flightdataview"
+        android:layout_below="@+id/poshold_left_dock"
         android:layout_toStartOf="@+id/video_view"
         android:layout_toLeftOf="@+id/video_view"
         android:gravity="bottom" />
@@ -231,58 +435,9 @@
         android:id="@+id/joystick_right"
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
-        android:layout_below="@+id/flightdataview"
+        android:layout_below="@+id/poshold_right_dock"
         android:layout_toEndOf="@+id/video_view"
         android:layout_toRightOf="@+id/video_view"
         android:gravity="bottom" />
-
-    <ImageButton
-        android:id="@+id/joystick_left_hlock"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_below="@id/battery_icon"
-        android:layout_alignStart="@id/joystick_left"
-        android:layout_alignLeft="@id/joystick_left"
-        android:layout_marginStart="16dp"
-        android:layout_marginLeft="16dp"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/custom_button_seledted"
-        android:elevation="2dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_horizontal" />
-
-    <TextView
-        android:id="@+id/carefree_mode_toggle"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_alignTop="@id/joystick_left_hlock"
-        android:layout_toEndOf="@id/joystick_left_hlock"
-        android:layout_toRightOf="@id/joystick_left_hlock"
-        android:layout_marginStart="12dp"
-        android:layout_marginLeft="12dp"
-        android:background="@drawable/custom_button"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:text="@string/carefree_mode_short"
-        android:textColor="#000000"
-        android:textSize="10sp" />
-
-    <TextView
-        android:id="@+id/camera_flip_toggle"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_alignTop="@id/carefree_mode_toggle"
-        android:layout_toEndOf="@id/carefree_mode_toggle"
-        android:layout_toRightOf="@id/carefree_mode_toggle"
-        android:layout_marginStart="12dp"
-        android:layout_marginLeft="12dp"
-        android:background="@drawable/custom_button"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:text="@string/camera_flip_short"
-        android:textColor="#000000"
-        android:textSize="10sp" />
 
 </RelativeLayout>

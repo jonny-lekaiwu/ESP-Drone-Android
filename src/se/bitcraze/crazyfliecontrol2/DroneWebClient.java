@@ -1,0 +1,524 @@
+package se.bitcraze.crazyfliecontrol2;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
+import android.util.Base64;
+import android.util.Log;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.security.SecureRandom;
+
+/**
+ * Wi-Fi-bound RFC-6455 WebSocket (/ws/control) and HTTP (/api/features, /api/telemetry, /api/control)
+ * client for Tiny-Drone assisted modes and settings synchronization.
+ *
+ * Keeps UDP 2390 (EspUdpDriver) and UDP 5000 (UdpVideoReceiver) 100% untouched while exchanging
+ * 4-byte 'PH\x01<cmd>' commands and 120-byte binary telemetry over a single persistent TCP socket.
+ */
+public final class DroneWebClient {
+
+    private static final String TAG = "DroneWebClient";
+    public static final String DEFAULT_HOST = "192.168.26.28";
+    public static final int DEFAULT_PORT = 80;
+
+    public interface Listener {
+        void onTelemetry(PosHoldTelemetry telemetry);
+        void onFeatures(PosHoldTelemetry.FeaturesInfo features);
+        void onWsStateChanged(boolean connected);
+    }
+
+    private final Context mContext;
+    private final String mHost;
+    private final int mPort;
+    private final Listener mListener;
+    private final SecureRandom mRandom = new SecureRandom();
+
+    private volatile boolean mDesiredConnected;
+    private volatile boolean mWsOpen;
+    private volatile boolean mFastLoggingPoll;
+    private volatile int mKnownFlightMode;
+    private volatile Socket mWsSocket;
+    private volatile OutputStream mWsOut;
+    private final Object mWsWriteLock = new Object();
+    private volatile Thread mWorkerThread;
+    private volatile long mLastWsTelemetryAtMs;
+
+    public DroneWebClient(Context context, Listener listener) {
+        this(context, DEFAULT_HOST, DEFAULT_PORT, listener);
+    }
+
+    public DroneWebClient(Context context, String host, int port, Listener listener) {
+        this.mContext = context != null ? context.getApplicationContext() : null;
+        this.mHost = (host == null || host.isEmpty()) ? DEFAULT_HOST : host;
+        this.mPort = port > 0 ? port : DEFAULT_PORT;
+        this.mListener = listener;
+    }
+
+    public void setKnownFlightMode(int flightMode) {
+        this.mKnownFlightMode = flightMode;
+    }
+
+    public void setFastLoggingPoll(boolean fast) {
+        this.mFastLoggingPoll = fast;
+    }
+
+    public boolean isWsOpen() {
+        return mWsOpen;
+    }
+
+    public synchronized void start() {
+        if (mDesiredConnected && mWorkerThread != null && mWorkerThread.isAlive()) {
+            return;
+        }
+        mDesiredConnected = true;
+        Thread worker = new Thread(this::runLoop, "TinyDrone-ws-control");
+        worker.setDaemon(true);
+        mWorkerThread = worker;
+        worker.start();
+    }
+
+    public synchronized void stop() {
+        mDesiredConnected = false;
+        closeWsSocketQuietly();
+        Thread worker = mWorkerThread;
+        mWorkerThread = null;
+        if (worker != null) {
+            worker.interrupt();
+        }
+    }
+
+    public void probeFeaturesAsync() {
+        Thread t = new Thread(() -> {
+            PosHoldTelemetry.FeaturesInfo info = fetchFeaturesBlocking(800);
+            if (info != null && mListener != null) {
+                mListener.onFeatures(info);
+            }
+        }, "TinyDrone-features-probe");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public void sendPosHoldCommandAsync(final int cmdByte, final Runnable onFailure) {
+        Thread t = new Thread(() -> {
+            boolean ok = sendPosHoldCommandBlocking(cmdByte);
+            if (!ok && onFailure != null) {
+                onFailure.run();
+            }
+        }, "TinyDrone-ph-cmd");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public boolean sendPosHoldCommandBlocking(int cmdByte) {
+        byte[] payload = new byte[]{0x50, 0x48, 0x01, (byte) (cmdByte & 0xff)};
+        if (mWsOpen && sendWsBinaryFrame(payload)) {
+            return true;
+        }
+        return postControlHttpBlocking(payload, 900);
+    }
+
+    public static PosHoldTelemetry.FeaturesInfo fetchDefaultFeaturesBlocking(Context context, int timeoutMs) {
+        DroneWebClient tmp = new DroneWebClient(context, DEFAULT_HOST, DEFAULT_PORT, null);
+        return tmp.fetchFeaturesBlocking(timeoutMs);
+    }
+
+    public static boolean sendDefaultCommandBlocking(Context context, int cmdByte) {
+        DroneWebClient tmp = new DroneWebClient(context, DEFAULT_HOST, DEFAULT_PORT, null);
+        byte[] payload = new byte[]{0x50, 0x48, 0x01, (byte) (cmdByte & 0xff)};
+        return tmp.postControlHttpBlocking(payload, 900);
+    }
+
+    public PosHoldTelemetry.FeaturesInfo fetchFeaturesBlocking(int timeoutMs) {
+        String body = httpGetText("/api/features", timeoutMs);
+        return PosHoldTelemetry.FeaturesInfo.parseJson(body);
+    }
+
+    public PosHoldTelemetry fetchTelemetryHttpBlocking(int timeoutMs) {
+        String body = httpGetText("/api/telemetry", timeoutMs);
+        return PosHoldTelemetry.parseTelemetryJson(body);
+    }
+
+    public String getFirmwareUpdateUrl() {
+        return "http://" + mHost + (mPort == 80 ? "" : (":" + mPort)) + "/update";
+    }
+
+    private Network findActiveWifiNetwork() {
+        if (mContext == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            return null;
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    mContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            Network[] networks = cm.getAllNetworks();
+            if (networks == null) return null;
+            for (Network net : networks) {
+                if (net == null) continue;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return net;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private Socket createWifiSocket() throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Network wifi = findActiveWifiNetwork();
+            if (wifi != null && !("127.0.0.1".equals(mHost) || "localhost".equalsIgnoreCase(mHost))) {
+                try {
+                    return wifi.getSocketFactory().createSocket();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return new Socket();
+    }
+
+    private HttpURLConnection openHttpConnection(String path, int timeoutMs) throws IOException {
+        URL url = new URL("http", mHost, mPort, path);
+        HttpURLConnection conn = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Network wifi = findActiveWifiNetwork();
+            if (wifi != null && !("127.0.0.1".equals(mHost) || "localhost".equalsIgnoreCase(mHost))) {
+                try {
+                    conn = (HttpURLConnection) wifi.openConnection(url);
+                } catch (Throwable ignored) {
+                    conn = null;
+                }
+            }
+        }
+        if (conn == null) {
+            conn = (HttpURLConnection) url.openConnection();
+        }
+        conn.setConnectTimeout(timeoutMs);
+        conn.setReadTimeout(timeoutMs);
+        conn.setUseCaches(false);
+        return conn;
+    }
+
+    private String httpGetText(String path, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = openHttpConnection(path, timeoutMs);
+            conn.setRequestMethod("GET");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            try (InputStream in = conn.getInputStream();
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[1024];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                return new String(out.toByteArray(), "UTF-8");
+            }
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean postControlHttpBlocking(byte[] payload, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = openHttpConnection("/api/control", timeoutMs);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(payload.length);
+            conn.setRequestProperty("Content-Type", "application/octet-stream");
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(payload);
+                out.flush();
+            }
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void runLoop() {
+        final byte[] phPing = new byte[]{0x50, 0x48, 0x01, 0x00};
+        while (mDesiredConnected && !Thread.currentThread().isInterrupted()) {
+            PosHoldTelemetry.FeaturesInfo features = fetchFeaturesBlocking(700);
+            if (features != null) {
+                if (features.flightMode > 0) {
+                    mKnownFlightMode = features.flightMode;
+                }
+                if (mListener != null) {
+                    mListener.onFeatures(features);
+                }
+            }
+
+            Socket socket = null;
+            Thread pinger = null;
+            try {
+                socket = createWifiSocket();
+                socket.setTcpNoDelay(true);
+                socket.setSoTimeout(1200);
+                socket.connect(new InetSocketAddress(mHost, mPort), 900);
+                mWsSocket = socket;
+
+                InputStream rawIn = new BufferedInputStream(socket.getInputStream(), 2048);
+                OutputStream rawOut = new BufferedOutputStream(socket.getOutputStream(), 512);
+                performWebSocketHandshake(rawIn, rawOut);
+
+                synchronized (mWsWriteLock) {
+                    mWsOut = rawOut;
+                }
+                mWsOpen = true;
+                if (mListener != null) mListener.onWsStateChanged(true);
+
+                sendWsBinaryFrame(phPing);
+                final long connectedAt = System.currentTimeMillis();
+                pinger = new Thread(() -> {
+                    while (mDesiredConnected && mWsOpen && !Thread.currentThread().isInterrupted()) {
+                        long now = System.currentTimeMillis();
+                        boolean bootProbe = (mKnownFlightMode == 0) && (now - connectedAt < 8000L);
+                        if (PosHoldTelemetry.isAssistedMode(mKnownFlightMode) || bootProbe) {
+                            sendWsBinaryFrame(phPing);
+                        } else if (now - mLastWsTelemetryAtMs > 1200L) {
+                            PosHoldTelemetry httpTelem = fetchTelemetryHttpBlocking(600);
+                            if (httpTelem != null && mListener != null) {
+                                mListener.onTelemetry(httpTelem);
+                            }
+                        }
+                        try {
+                            Thread.sleep(mFastLoggingPoll ? 55L : 100L);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                    }
+                }, "TinyDrone-ws-ping");
+                pinger.setDaemon(true);
+                pinger.start();
+
+                socket.setSoTimeout(2500);
+                while (mDesiredConnected && !socket.isClosed()) {
+                    try {
+                        WsFrame frame = readWsFrame(rawIn);
+                        if (frame == null || frame.opcode == 0x8) {
+                            break;
+                        }
+                        if (frame.opcode == 0x9) {
+                            sendWsControlFrame(0xA, frame.payload);
+                        } else if (frame.opcode == 0x2 && frame.payload != null) {
+                            PosHoldTelemetry telem = PosHoldTelemetry.parseWsBinary(
+                                    frame.payload, frame.payload.length);
+                            if (telem != null) {
+                                mLastWsTelemetryAtMs = System.currentTimeMillis();
+                                mKnownFlightMode = telem.flightMode;
+                                if (mListener != null) {
+                                    mListener.onTelemetry(telem);
+                                }
+                            }
+                        }
+                    } catch (SocketTimeoutException timeout) {
+                        if (!sendWsBinaryFrame(phPing)) {
+                            break;
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                if (mDesiredConnected) {
+                    PosHoldTelemetry fallback = fetchTelemetryHttpBlocking(600);
+                    if (fallback != null && mListener != null) {
+                        mKnownFlightMode = fallback.flightMode;
+                        mListener.onTelemetry(fallback);
+                    }
+                }
+            } finally {
+                boolean wasOpen = mWsOpen;
+                mWsOpen = false;
+                synchronized (mWsWriteLock) {
+                    mWsOut = null;
+                }
+                if (pinger != null) pinger.interrupt();
+                closeWsSocketQuietly();
+                if (wasOpen && mListener != null) {
+                    mListener.onWsStateChanged(false);
+                }
+            }
+
+            if (mDesiredConnected) {
+                try {
+                    Thread.sleep(250L);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void performWebSocketHandshake(InputStream in, OutputStream out) throws IOException {
+        byte[] nonce = new byte[16];
+        mRandom.nextBytes(nonce);
+        String secKey;
+        try {
+            secKey = Base64.encodeToString(nonce, Base64.NO_WRAP);
+        } catch (Throwable jvmFallback) {
+            secKey = java.util.Base64.getEncoder().encodeToString(nonce);
+        }
+        String hostHdr = (mPort == 80) ? mHost : (mHost + ":" + mPort);
+        String req = "GET /ws/control HTTP/1.1\r\n"
+                + "Host: " + hostHdr + "\r\n"
+                + "Upgrade: websocket\r\n"
+                + "Connection: Upgrade\r\n"
+                + "Sec-WebSocket-Key: " + secKey + "\r\n"
+                + "Sec-WebSocket-Version: 13\r\n\r\n";
+        out.write(req.getBytes("UTF-8"));
+        out.flush();
+
+        String statusLine = readHttpLine(in);
+        if (statusLine == null || !statusLine.contains("101")) {
+            throw new IOException("WebSocket handshake rejected: " + statusLine);
+        }
+        String line;
+        while ((line = readHttpLine(in)) != null && !line.isEmpty()) {
+            // Drain HTTP response headers
+        }
+    }
+
+    private static String readHttpLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        int prev = -1;
+        int cur;
+        while ((cur = in.read()) != -1) {
+            if (prev == '\r' && cur == '\n') {
+                byte[] bytes = buf.toByteArray();
+                int len = bytes.length > 0 ? bytes.length - 1 : 0;
+                return new String(bytes, 0, len, "UTF-8");
+            }
+            buf.write(cur);
+            if (buf.size() > 4096) throw new IOException("HTTP header line too long");
+            prev = cur;
+        }
+        return buf.size() == 0 ? null : new String(buf.toByteArray(), "UTF-8");
+    }
+
+    private boolean sendWsBinaryFrame(byte[] payload) {
+        return sendWsControlFrame(0x2, payload);
+    }
+
+    private boolean sendWsControlFrame(int opcode, byte[] payload) {
+        byte[] body = (payload != null) ? payload : new byte[0];
+        if (body.length > 65535) return false;
+        byte[] mask = new byte[4];
+        mRandom.nextBytes(mask);
+
+        synchronized (mWsWriteLock) {
+            OutputStream out = mWsOut;
+            if (out == null) return false;
+            try {
+                out.write(0x80 | (opcode & 0x0f));
+                if (body.length <= 125) {
+                    out.write(0x80 | body.length);
+                } else {
+                    out.write(0x80 | 126);
+                    out.write((body.length >> 8) & 0xff);
+                    out.write(body.length & 0xff);
+                }
+                out.write(mask);
+                for (int i = 0; i < body.length; i++) {
+                    out.write(body[i] ^ mask[i & 3]);
+                }
+                out.flush();
+                return true;
+            } catch (IOException e) {
+                Log.d(TAG, "WS write failed: " + e.getMessage());
+                closeWsSocketQuietly();
+                return false;
+            }
+        }
+    }
+
+    private static final class WsFrame {
+        final int opcode;
+        final byte[] payload;
+        WsFrame(int opcode, byte[] payload) {
+            this.opcode = opcode;
+            this.payload = payload;
+        }
+    }
+
+    private static WsFrame readWsFrame(InputStream in) throws IOException {
+        int b0 = in.read();
+        if (b0 == -1) return null;
+        int b1 = in.read();
+        if (b1 == -1) throw new EOFException();
+
+        int opcode = b0 & 0x0f;
+        boolean masked = (b1 & 0x80) != 0;
+        long len = b1 & 0x7f;
+        if (len == 126) {
+            int hi = in.read();
+            int lo = in.read();
+            if ((hi | lo) < 0) throw new EOFException();
+            len = ((hi & 0xff) << 8) | (lo & 0xff);
+        } else if (len == 127) {
+            long full = 0;
+            for (int i = 0; i < 8; i++) {
+                int v = in.read();
+                if (v < 0) throw new EOFException();
+                full = (full << 8) | (v & 0xffL);
+            }
+            len = full;
+        }
+        if (len < 0 || len > 256 * 1024) {
+            throw new IOException("Oversized WS frame: " + len);
+        }
+        byte[] mask = null;
+        if (masked) {
+            mask = new byte[4];
+            readFully(in, mask, 4);
+        }
+        byte[] payload = new byte[(int) len];
+        readFully(in, payload, (int) len);
+        if (masked) {
+            for (int i = 0; i < payload.length; i++) {
+                payload[i] ^= mask[i & 3];
+            }
+        }
+        return new WsFrame(opcode, payload);
+    }
+
+    private static void readFully(InputStream in, byte[] dst, int len) throws IOException {
+        int off = 0;
+        while (off < len) {
+            int n = in.read(dst, off, len - off);
+            if (n < 0) throw new EOFException();
+            off += n;
+        }
+    }
+
+    private void closeWsSocketQuietly() {
+        Socket s = mWsSocket;
+        mWsSocket = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+}

@@ -28,11 +28,18 @@ android {
 
     useLibrary 'org.apache.http.legacy'
 
+    signingConfigs {
+        debug {
+            storeFile file('signing/tinydrone-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
     buildTypes {
         debug {
-            if (project.hasProperty('diagnosticsApk')) {
-                applicationIdSuffix '.posholdcapture'
-            }
+            signingConfig signingConfigs.debug
             sourceSets {
                 main {
                     manifest.srcFile 'AndroidManifest.xml'

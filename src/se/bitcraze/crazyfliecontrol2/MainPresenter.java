@@ -220,11 +220,13 @@ public class MainPresenter {
 
     public void sendNeutralAssistedSetpointNow() {
         if (mCrazyflie == null || mainActivity == null) return;
+        boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
         boolean xmode = mainActivity.getControls() != null && mainActivity.getControls().isXmode();
         boolean carefree = (mCurrentFlightMode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
                 && mainActivity.isCarefreeMode();
+        char neutralThrust = (char) (assisted ? PosHoldTelemetry.ALT_HOLD_CENTER : 0);
         sendPacket(new CommanderPacket(
-                0.0f, 0.0f, 0.0f, (char) PosHoldTelemetry.ALT_HOLD_CENTER, xmode, carefree));
+                0.0f, 0.0f, 0.0f, neutralThrust, xmode, carefree));
     }
 
     /**

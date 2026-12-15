@@ -102,7 +102,7 @@ public final class PosHoldTelemetry {
     public final int[] mcSag = new int[4];
 
     private static final String[] MOTOR_POS_NAMES = {
-            "右前M1", "右后M2", "左后M3", "左前M4"
+            "右前M1(B桨)", "右后M2(A桨)", "左后M3(B桨)", "左前M4(A桨)"
     };
 
     public static final class FeaturesInfo {
@@ -245,10 +245,17 @@ public final class PosHoldTelemetry {
         boolean isPosHold = (flightMode == FLIGHT_MODE_POSHOLD);
         boolean isAltHold = (flightMode == FLIGHT_MODE_ALTHOLD);
         if (!isPosHold && !isAltHold) {
-            return "手动控制";
+            if (posholdPhase == PHASE_ESTOP) {
+                return "急停锁定";
+            }
+            if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
+                String tag = armedIdleMs > 4940 ? "自稳体检" : "自稳怠速";
+                return String.format(Locale.US, "%s %.1fs", tag, armedIdleMs / 1000.0f);
+            }
+            return currentThrottleCmd >= 1000 ? "自稳手动" : "自稳待命";
         }
         if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
-            boolean checking = armedIdleMs > 3440;
+            boolean checking = armedIdleMs > 4940;
             String tag = isPosHold ? (checking ? "定点体检" : "定点怠速")
                     : (checking ? "定高体检" : "定高怠速");
             return String.format(Locale.US, "%s %.1fs", tag, armedIdleMs / 1000.0f);
@@ -272,11 +279,18 @@ public final class PosHoldTelemetry {
     public String formatAltitudeBadge(int resolvedAltSensorCfg, int currentThrottleCmd) {
         boolean isPosHold = (flightMode == FLIGHT_MODE_POSHOLD);
         boolean isAltHold = (flightMode == FLIGHT_MODE_ALTHOLD);
+        if (flightMode == FLIGHT_MODE_STABILIZE) {
+            String rStr = Float.isNaN(roll) ? "--" : String.format(Locale.US, "%.1f", roll);
+            String pStr = Float.isNaN(pitch) ? "--" : String.format(Locale.US, "%.1f", pitch);
+            return String.format(Locale.US,
+                    "模式:自稳手动 | 姿态R/P:%s°/%s° | M:%d/%d/%d/%d%s",
+                    rStr, pStr, m1, m2, m3, m4, recSuffix);
+        }
         int effCfg = (resolvedAltSensorCfg >= 1 && resolvedAltSensorCfg <= 3)
                 ? resolvedAltSensorCfg : altSensorCfg;
         String modePrefix = isPosHold ? "定点" : ("定高(" + altSensorShortTag(effCfg) + ")");
         if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
-            String stage = armedIdleMs > 3440 ? "体检中" : "怠速";
+            String stage = armedIdleMs > 4940 ? "体检中" : "怠速";
             return String.format(Locale.US, "%s-%s %.1fs", modePrefix, stage, armedIdleMs / 1000.0f);
         }
         String[] labels = isPosHold ? POSHOLD_PHASE_LABELS : ALTHOLD_PHASE_LABELS;
@@ -310,6 +324,13 @@ public final class PosHoldTelemetry {
                     motHex, flowSqual, m1, m2, m3, m4,
                     pdcaLearningEnabled ? "开启" : "固定",
                     recSuffix);
+        }
+        if (flightMode == FLIGHT_MODE_STABILIZE) {
+            String rStr = Float.isNaN(roll) ? "--" : String.format(Locale.US, "%.1f", roll);
+            String pStr = Float.isNaN(pitch) ? "--" : String.format(Locale.US, "%.1f", pitch);
+            return String.format(Locale.US,
+                    "模式:自稳手动 | 姿态R/P:%s°/%s° | M:%d/%d/%d/%d%s",
+                    rStr, pStr, m1, m2, m3, m4, recSuffix);
         }
         int effCfg = (resolvedAltSensorCfg >= 1 && resolvedAltSensorCfg <= 3)
                 ? resolvedAltSensorCfg : altSensorCfg;
@@ -486,5 +507,56 @@ public final class PosHoldTelemetry {
                     mcVib[0], mcVib[1], mcVib[2], mcVib[3]);
         }
         return (hasHardNoSpin ? "体检异常：" : "体检提示：") + issues;
+    }
+
+    /**
+     * Pinpoints specific motor/propeller cause & adjustment steps when yaw torque asymmetry
+     * or uncommanded nose rotation is detected in flight.
+     * Layout: M1=右前(B桨,CCW), M2=右后(A桨,CW), M3=左后(B桨,CCW), M4=左前(A桨,CW).
+     */
+    public static String buildYawMotorAdvice(float cmdYaw,
+                                             float cmdRoll,
+                                             float cmdPitch,
+                                             int mcFlags,
+                                             boolean detailed) {
+        boolean ccwSpin = cmdYaw > 0.0f;
+        int m1Flag = mcFlags & 0x03;
+        int m2Flag = (mcFlags >> 2) & 0x03;
+        int m3Flag = (mcFlags >> 4) & 0x03;
+        int m4Flag = (mcFlags >> 6) & 0x03;
+
+        if (ccwSpin) {
+            boolean m3Weak = (cmdRoll > 6500.0f && cmdPitch < -11500.0f) || (m3Flag != 0);
+            boolean m1Weak = (cmdRoll < -1500.0f && cmdPitch > -3500.0f) || (m1Flag != 0);
+            if (m3Weak) {
+                return detailed
+                        ? "机头逆时针偏转诊断：重点检查 左后M3(B桨) 桨距留2mm/轴缠杂物/底勿顶脚座，并将电机顺时针轻掰扶正垂直"
+                        : "偏航提示：机头逆时针偏转，疑 左后M3(B桨) 阻力大或微歪，落地后查桨距(留2mm)并扶正";
+            }
+            if (m1Weak) {
+                return detailed
+                        ? "机头逆时针偏转诊断：重点检查 右前M1(B桨) 桨距留2mm/轴缠杂物/底勿顶脚座，并将电机顺时针轻掰扶正垂直"
+                        : "偏航提示：机头逆时针偏转，疑 右前M1(B桨) 阻力大或微歪，落地后查桨距(留2mm)并扶正";
+            }
+            return detailed
+                    ? "机头逆时针转向调整：①查 左后M3/右前M1(B桨) 桨距留2mm、底勿顶脚座；②四电机顺时针轻掰扶正垂直，或把 左前M4(A桨) 略微调高"
+                    : "偏航提示：机头逆时针力矩偏大(右前M1/左后M3高负载)，落地后查看具体电机调整步骤";
+        } else {
+            boolean m2Weak = (cmdRoll < -1500.0f && cmdPitch < -11500.0f) || (m2Flag != 0);
+            boolean m4Weak = (cmdRoll > 6500.0f && cmdPitch > -3500.0f) || (m4Flag != 0);
+            if (m2Weak) {
+                return detailed
+                        ? "机头顺时针偏转诊断：重点检查 右后M2(A桨) 桨距留2mm/轴缠杂物/底勿顶脚座，并将电机逆时针轻掰扶正垂直"
+                        : "偏航提示：机头顺时针偏转，疑 右后M2(A桨) 阻力大或微歪，落地后查桨距(留2mm)并扶正";
+            }
+            if (m4Weak) {
+                return detailed
+                        ? "机头顺时针偏转诊断：重点检查 左前M4(A桨) 桨距留2mm/轴缠杂物/底勿顶脚座，并将电机逆时针轻掰扶正垂直"
+                        : "偏航提示：机头顺时针偏转，疑 左前M4(A桨) 阻力大或微歪，落地后查桨距(留2mm)并扶正";
+            }
+            return detailed
+                    ? "机头顺时针转向调整：①查 右后M2/左前M4(A桨) 桨距留2mm、底勿顶脚座；②四电机逆时针轻掰扶正垂直，或把 右前M1(B桨) 略微调高"
+                    : "偏航提示：机头顺时针力矩偏大(右后M2/左前M4高负载)，落地后查看具体电机调整步骤";
+        }
     }
 }

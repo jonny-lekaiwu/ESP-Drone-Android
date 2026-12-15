@@ -369,6 +369,7 @@ public class PreferencesActivity extends PreferenceActivity {
             if (covPref != null) covPref.setChecked(true);
             if (mPdcaLearningPref != null) mPdcaLearningPref.setChecked(false);
 
+            TinyDroneLog.setEnabled(getActivity(), true);
             syncVideoConfigToDroneAsync(true, true);
             syncPdcaLearningToDroneAsync(false);
             Toast.makeText(getActivity(), "设置已恢复默认值", Toast.LENGTH_SHORT).show();
@@ -401,10 +402,16 @@ public class PreferencesActivity extends PreferenceActivity {
                 return true;
             }
             if (KEY_PREF_EXPORT_APP_LOG.equals(preference.getKey())) {
+                if (!mSharedPreferences.getBoolean(KEY_PREF_AUTO_SAVE_LOG, true)) {
+                    Toast.makeText(getActivity(),
+                            "自动保存日志已关闭，开启后将自动按时间戳保存至 Download 目录",
+                            Toast.LENGTH_LONG).show();
+                    return true;
+                }
                 String exported = TinyDroneLog.exportToDownloads(getActivity());
                 if (exported != null) {
                     Toast.makeText(getActivity(),
-                            "App运行日志已导出至 " + exported, Toast.LENGTH_LONG).show();
+                            "App运行日志已实时保存至 " + exported, Toast.LENGTH_LONG).show();
                 } else {
                     Toast.makeText(getActivity(),
                             "暂无可导出的运行日志", Toast.LENGTH_SHORT).show();
@@ -628,6 +635,10 @@ public class PreferencesActivity extends PreferenceActivity {
                 boolean wide = sharedPreferences.getBoolean(KEY_PREF_UDP_WIDESCREEN, true);
                 boolean adaptive = sharedPreferences.getBoolean(KEY_PREF_ADAPTIVE_QS, true);
                 syncVideoConfigToDroneAsync(wide, adaptive);
+            }
+            if (key.equals(KEY_PREF_AUTO_SAVE_LOG)) {
+                boolean enabled = sharedPreferences.getBoolean(KEY_PREF_AUTO_SAVE_LOG, true);
+                TinyDroneLog.setEnabled(getActivity(), enabled);
             }
             if (key.equals(KEY_PREF_PDCA_LEARNING)) {
                 boolean enabled = sharedPreferences.getBoolean(KEY_PREF_PDCA_LEARNING, false);

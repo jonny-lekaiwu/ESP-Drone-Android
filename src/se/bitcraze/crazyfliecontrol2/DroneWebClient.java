@@ -136,7 +136,14 @@ public final class DroneWebClient {
         t.start();
     }
 
+    private volatile long mManualCheckPollUntilMs = 0L;
+
     public void sendPosHoldCommandAsync(final int cmdByte, final Runnable onFailure) {
+        if (cmdByte == PosHoldTelemetry.CMD_ARM_IDLE
+                || cmdByte == PosHoldTelemetry.CMD_ESTOP
+                || cmdByte == PosHoldTelemetry.CMD_CLEAR_ESTOP) {
+            mManualCheckPollUntilMs = System.currentTimeMillis() + 7500L;
+        }
         Thread t = new Thread(() -> {
             boolean ok = sendPosHoldCommandBlocking(cmdByte);
             if (!ok && onFailure != null) {
@@ -148,6 +155,11 @@ public final class DroneWebClient {
     }
 
     public boolean sendPosHoldCommandBlocking(int cmdByte) {
+        if (cmdByte == PosHoldTelemetry.CMD_ARM_IDLE
+                || cmdByte == PosHoldTelemetry.CMD_ESTOP
+                || cmdByte == PosHoldTelemetry.CMD_CLEAR_ESTOP) {
+            mManualCheckPollUntilMs = System.currentTimeMillis() + 7500L;
+        }
         byte[] payload = new byte[]{0x50, 0x48, 0x01, (byte) (cmdByte & 0xff)};
         if (mWsOpen && sendWsBinaryFrame(payload)) {
             return true;
@@ -358,8 +370,11 @@ public final class DroneWebClient {
                     while (mDesiredConnected && mWsOpen && !Thread.currentThread().isInterrupted()) {
                         long now = System.currentTimeMillis();
                         boolean bootProbe = (mKnownFlightMode == 0) && (now - connectedAt < 3500L);
+                        boolean manualCheckActive = (now < mManualCheckPollUntilMs);
                         boolean assisted = PosHoldTelemetry.isAssistedMode(mKnownFlightMode);
-                        if (assisted || bootProbe) {
+                        if (assisted || bootProbe || manualCheckActive) {
+                            sendWsBinaryFrame(phPing);
+                        } else if (mWsOpen) {
                             sendWsBinaryFrame(phPing);
                         } else if (!mUdpLinkActive && now - mLastWsTelemetryAtMs > 1500L) {
                             PosHoldTelemetry httpTelem = fetchTelemetryHttpBlocking(600);
@@ -369,14 +384,16 @@ public final class DroneWebClient {
                         }
                         // Eliminate ESP32-S3 Core-0 httpd preemption & 2.4 GHz TCP contention
                         // during UDP video streaming: step up to 65 ms ONLY during active takeoff->landing
-                        // CSV auto-logging; idle ground / normal flight uses gentle 250 ms (4 Hz) or 1200 ms.
+                        // CSV auto-logging; idle ground / normal flight uses gentle 200..250 ms or 1000 ms.
                         long sleepMs;
                         if (mFastLoggingPoll && assisted) {
                             sleepMs = 65L;
+                        } else if (manualCheckActive) {
+                            sleepMs = 200L;
                         } else if (assisted || bootProbe) {
                             sleepMs = 250L;
                         } else {
-                            sleepMs = 1200L;
+                            sleepMs = 1000L;
                         }
                         try {
                             Thread.sleep(sleepMs);
@@ -406,8 +423,12 @@ public final class DroneWebClient {
                                 mKnownFlightMode = telem.flightMode;
                                 int curIdleMs = (telem.posholdPhase == PosHoldTelemetry.PHASE_GROUND)
                                         ? telem.armedIdleMs : 0;
+                                if (curIdleMs > 0) {
+                                    mManualCheckPollUntilMs = Math.max(mManualCheckPollUntilMs,
+                                            mLastWsTelemetryAtMs + curIdleMs + 800L);
+                                }
                                 if (telem.posholdPhase == PosHoldTelemetry.PHASE_GROUND
-                                        && ((prevWsIdleMs > 3400 && curIdleMs > 0 && curIdleMs <= 3400)
+                                        && ((prevWsIdleMs > 4900 && curIdleMs > 0 && curIdleMs <= 4900)
                                         || (prevWsIdleMs > 0 && curIdleMs == 0))) {
                                     fetchTelemetryOnceAsync();
                                 }

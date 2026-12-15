@@ -210,7 +210,9 @@ public class MainActivity extends EspActivity {
     private volatile long mLastFullTelemetryAtMs = 0L;
     private boolean mPosHoldEstopArmed = false;
     private int mLastShownMcSeq = 0;
+    private int mLastMotorCheckFlags = 0;
     private String mLastMotorCheckSummary = "";
+    private boolean mStabilizeThrottleActive = false;
 
     // Lightweight per-flight motor installation hint tracker (read-only telemetry observer)
     private long mFlightLastSampleUptimeMs = 0L;
@@ -223,11 +225,14 @@ public class MainActivity extends EspActivity {
     private double mTakeoffStepAbsSum = 0.0;
     private boolean mFlightTakeoffShudderDetected = false;
 
+    private float mFlightPrevYawDeg = Float.NaN;
+    private long mFlightYawStrainMs = 0L;
     private double mHoverCalmYawWeightedSum = 0.0;
     private double mHoverCalmDurationSec = 0.0;
     private int mHoverCalmSampleCount = 0;
     private int mFlightTightYawDir = 0;
     private boolean mHoverMildHintShown = false;
+    private String mPostFlightYawAdvice = "";
 
     private final Runnable mMotorCheckFallbackFetchRunnable = () -> {
         if (mUdpConnected && mDroneWebClient != null
@@ -777,12 +782,19 @@ public class MainActivity extends EspActivity {
             mSwRowAutoLog.setOnClickListener(v -> {
                 boolean next = !isAutoSaveLogEnabled();
                 mPreferences.edit().putBoolean(PreferencesActivity.KEY_PREF_AUTO_SAVE_LOG, next).apply();
+                TinyDroneLog.setEnabled(MainActivity.this, next);
                 if (!next && mPosHoldCsvLogger.isAutoLogging()) {
                     mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
                     mPosHoldCsvLogger.cancelLogging();
                 }
+                if (!next && flightDiagnostics != null && flightDiagnostics.isAlive()) {
+                    flightDiagnostics.recording = false;
+                }
                 refreshSettingsModalFromPreferences();
                 syncPosHoldButtons();
+                setStatusBannerText(next
+                        ? "已开启自动保存日志：App日志与飞行CSV均按时间戳保存至 Download"
+                        : "已关闭自动保存日志（App运行日志与飞行CSV均停止写入）");
             });
         }
         if (mSwRowPdcaLearning != null) {
@@ -910,12 +922,12 @@ public class MainActivity extends EspActivity {
     }
 
     private void openInAppSettingsModal() {
-        boolean idleActive = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)
-                && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND
-                && mPosHoldArmedIdleMs > 0;
-        if (mUdpConnected && PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)
-                && (mPosHoldPhase != PosHoldTelemetry.PHASE_GROUND || idleActive)) {
-            showToastie("飞行或怠速中已锁定设置，请先落地待命");
+        boolean idleActive = (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && mPosHoldArmedIdleMs > 0);
+        boolean manualThrottleActive = !PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)
+                && getCurrentStickThrust() >= 1000;
+        if (mUdpConnected && (mPosHoldPhase != PosHoldTelemetry.PHASE_GROUND
+                || idleActive || manualThrottleActive)) {
+            showToastie("飞行或体检怠速中已锁定设置，请先落地停桨待命");
             return;
         }
         refreshSettingsModalFromPreferences();
@@ -953,6 +965,7 @@ public class MainActivity extends EspActivity {
                 .putBoolean(PreferencesActivity.KEY_PREF_PDCA_LEARNING, false)
                 .apply();
         if (mControls != null) mControls.setControlConfig();
+        TinyDroneLog.setEnabled(this, true);
         applyFlightModeState(false, true);
         applyCameraFlipState();
         applyVideoFitState();
@@ -1096,7 +1109,8 @@ public class MainActivity extends EspActivity {
                     ? ((AbstractController) mController).getAssistedThrustAbsolute()
                     : Math.round(mController.getThrustAbsolute());
         }
-        return PosHoldTelemetry.ALT_HOLD_CENTER;
+        return PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)
+                ? PosHoldTelemetry.ALT_HOLD_CENTER : 0;
     }
 
     private float getCurrentRawStickRoll() {
@@ -1139,11 +1153,14 @@ public class MainActivity extends EspActivity {
         mTakeoffFlipCount = 0;
         mTakeoffStepAbsSum = 0.0;
         mFlightTakeoffShudderDetected = false;
+        mFlightPrevYawDeg = Float.NaN;
+        mFlightYawStrainMs = 0L;
         mHoverCalmYawWeightedSum = 0.0;
         mHoverCalmDurationSec = 0.0;
         mHoverCalmSampleCount = 0;
         mFlightTightYawDir = 0;
         mHoverMildHintShown = false;
+        mPostFlightYawAdvice = "";
     }
 
     private String updateFlightHealthTracker(PosHoldTelemetry data, int curThr) {
@@ -1151,6 +1168,17 @@ public class MainActivity extends EspActivity {
         long dtMs = (mFlightLastSampleUptimeMs > 0L && data.uptimeMs > mFlightLastSampleUptimeMs)
                 ? (data.uptimeMs - mFlightLastSampleUptimeMs) : 0L;
         mFlightLastSampleUptimeMs = data.uptimeMs;
+
+        float yawRateDegS = 0.0f;
+        if (!Float.isNaN(data.yaw) && !Float.isNaN(mFlightPrevYawDeg) && dtMs >= 20L && dtMs <= 500L) {
+            float dy = data.yaw - mFlightPrevYawDeg;
+            if (dy > 180.0f) dy -= 360.0f;
+            if (dy < -180.0f) dy += 360.0f;
+            yawRateDegS = dy / (dtMs * 0.001f);
+        }
+        if (!Float.isNaN(data.yaw) && data.uptimeMs > 0L) {
+            mFlightPrevYawDeg = data.yaw;
+        }
 
         double heightM = data.currentEstimatedHeightM();
         if (data.posholdPhase == PosHoldTelemetry.PHASE_TAKEOFF
@@ -1182,33 +1210,68 @@ public class MainActivity extends EspActivity {
         }
 
         if (data.posholdPhase == PosHoldTelemetry.PHASE_HOVER
-                && heightM > 0.22
-                && !Float.isNaN(data.cmdYaw)
-                && Math.abs(getCurrentStickYaw()) < 1.0f
-                && Math.abs(getCurrentRawStickRoll()) < 1.5f
-                && Math.abs(getCurrentRawStickPitch()) < 1.5f
-                && Math.abs(curThr - PosHoldTelemetry.ALT_HOLD_CENTER) <= 2500
-                && Math.abs(data.roll) < 4.5f
-                && Math.abs(data.pitch) < 4.5f
-                && (Float.isNaN(data.estVz) || Math.abs(data.estVz) < 0.16f)) {
-            double dtSec = (dtMs >= 20L && dtMs <= 450L) ? (dtMs * 0.001) : 0.15;
-            mHoverCalmYawWeightedSum += data.cmdYaw * dtSec;
-            mHoverCalmDurationSec += dtSec;
-            mHoverCalmSampleCount++;
-            if (mHoverCalmDurationSec >= 2.0 && mHoverCalmSampleCount >= 6) {
-                double meanCmdYaw = mHoverCalmYawWeightedSum / mHoverCalmDurationSec;
-                if (meanCmdYaw > 12600.0) {
-                    mFlightTightYawDir = 1;
-                } else if (meanCmdYaw < -12600.0) {
-                    mFlightTightYawDir = -1;
+                && heightM > 0.20
+                && !Float.isNaN(data.cmdYaw)) {
+            long stepMs = (dtMs >= 20L && dtMs <= 450L) ? dtMs : 80L;
+            if (Math.abs(getCurrentStickYaw()) > 2.5f) {
+                mFlightYawStrainMs = Math.max(0L, mFlightYawStrainMs - stepMs);
+            } else {
+                boolean strained = Math.abs(data.cmdYaw) >= 14500.0f
+                        || (Math.abs(data.cmdYaw) >= 13200.0f && Math.abs(yawRateDegS) >= 14.0f);
+                if (strained) {
+                    mFlightYawStrainMs += stepMs;
+                    if (mFlightYawStrainMs >= 1300L) {
+                        mFlightTightYawDir = (data.cmdYaw > 0.0f) ? 1 : -1;
+                        float rCmd = Float.isNaN(data.cmdRoll) ? 0.0f : data.cmdRoll;
+                        float pCmd = Float.isNaN(data.cmdPitch) ? 0.0f : data.cmdPitch;
+                        mPostFlightYawAdvice = PosHoldTelemetry.buildYawMotorAdvice(
+                                data.cmdYaw, rCmd, pCmd, mLastMotorCheckFlags, true);
+                        if (!mHoverMildHintShown) {
+                            mHoverMildHintShown = true;
+                            String hint = PosHoldTelemetry.buildYawMotorAdvice(
+                                    data.cmdYaw, rCmd, pCmd, mLastMotorCheckFlags, false);
+                            TinyDroneLog.write("MOTOR_DIAG", String.format(Locale.US,
+                                    "%s | detail=%s (cmdYaw=%.0f yawRate=%.1f)",
+                                    hint, mPostFlightYawAdvice, data.cmdYaw, yawRateDegS));
+                            return hint;
+                        }
+                    }
+                } else {
+                    mFlightYawStrainMs = Math.max(0L, mFlightYawStrainMs - (stepMs / 2L));
                 }
-                if (mFlightTightYawDir != 0 && !mHoverMildHintShown) {
-                    mHoverMildHintShown = true;
-                    String pair = (mFlightTightYawDir > 0) ? "左前M4/右后M2" : "右前M1/左后M3";
-                    String hint = "提示：偏航余量偏紧，落地后可微调" + pair + "垂直度";
-                    TinyDroneLog.write("FLIGHT_HINT", String.format(Locale.US,
-                            "%s (meanCmdYaw=%.0f)", hint, meanCmdYaw));
-                    return hint;
+            }
+
+            if (Math.abs(getCurrentStickYaw()) < 1.0f
+                    && Math.abs(getCurrentRawStickRoll()) < 1.5f
+                    && Math.abs(getCurrentRawStickPitch()) < 1.5f
+                    && Math.abs(curThr - PosHoldTelemetry.ALT_HOLD_CENTER) <= 2500
+                    && Math.abs(data.roll) < 4.5f
+                    && Math.abs(data.pitch) < 4.5f
+                    && (Float.isNaN(data.estVz) || Math.abs(data.estVz) < 0.16f)) {
+                double dtSec = stepMs * 0.001;
+                mHoverCalmYawWeightedSum += data.cmdYaw * dtSec;
+                mHoverCalmDurationSec += dtSec;
+                mHoverCalmSampleCount++;
+                if (mHoverCalmDurationSec >= 2.0 && mHoverCalmSampleCount >= 6) {
+                    double meanCmdYaw = mHoverCalmYawWeightedSum / mHoverCalmDurationSec;
+                    if (Math.abs(meanCmdYaw) > 13200.0) {
+                        mFlightTightYawDir = (meanCmdYaw > 0.0) ? 1 : -1;
+                        float rCmd = Float.isNaN(data.cmdRoll) ? 0.0f : data.cmdRoll;
+                        float pCmd = Float.isNaN(data.cmdPitch) ? 0.0f : data.cmdPitch;
+                        if (mPostFlightYawAdvice.isEmpty()) {
+                            mPostFlightYawAdvice = PosHoldTelemetry.buildYawMotorAdvice(
+                                    (float) meanCmdYaw, rCmd, pCmd, mLastMotorCheckFlags, true);
+                        }
+                        if (!mHoverMildHintShown) {
+                            mHoverMildHintShown = true;
+                            String hint = PosHoldTelemetry.buildYawMotorAdvice(
+                                    (float) meanCmdYaw, rCmd, pCmd, mLastMotorCheckFlags, false);
+                            TinyDroneLog.write("MOTOR_DIAG", String.format(Locale.US,
+                                    "%s | detail=%s (meanCmdYaw=%.0f)",
+                                    hint, mPostFlightYawAdvice, meanCmdYaw));
+                            return hint;
+                        }
+                    }
                 }
             }
         }
@@ -1216,13 +1279,11 @@ public class MainActivity extends EspActivity {
     }
 
     private String buildPostFlightInstallHint() {
-        if (mFlightTightYawDir != 0 && mFlightTakeoffShudderDetected) {
-            String pair = (mFlightTightYawDir > 0) ? "左前M4/右后M2" : "右前M1/左后M3";
-            return "提示：可微调" + pair + "垂直度/高度，并检查脚座胶圈或点「体检」排查";
+        if (!mPostFlightYawAdvice.isEmpty() && mFlightTakeoffShudderDetected) {
+            return mPostFlightYawAdvice + "；另起飞有高频抖动，请一并检查电机胶圈/脚座锁扣";
         }
-        if (mFlightTightYawDir != 0) {
-            String pair = (mFlightTightYawDir > 0) ? "左前M4/右后M2" : "右前M1/左后M3";
-            return "提示：偏航余量偏紧，建议微调" + pair + "垂直度或略调高";
+        if (!mPostFlightYawAdvice.isEmpty()) {
+            return mPostFlightYawAdvice;
         }
         if (mFlightTakeoffShudderDetected) {
             return "提示：起飞段有高频抖动，建议检查电机胶圈/脚座锁扣或点「体检」排查";
@@ -1231,13 +1292,18 @@ public class MainActivity extends EspActivity {
     }
 
     private void onPhIdleClicked() {
-        if (!mUdpConnected || !mControlReady || !PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)) {
+        if (!mUdpConnected || !mControlReady) {
             return;
         }
         if (mPosHoldPhase != PosHoldTelemetry.PHASE_GROUND) return;
+        boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
+        boolean wasIdle = mPosHoldArmedIdleMs > 0;
+        if (!assisted && !wasIdle && getCurrentStickThrust() >= 1000) {
+            setStatusBannerText("请先将油门杆拉回最低再点击体检");
+            return;
+        }
         clearPosHoldEstopConfirm();
         mUiHandler.removeCallbacks(mMotorCheckFallbackFetchRunnable);
-        boolean wasIdle = mPosHoldArmedIdleMs > 0;
         if (!wasIdle) {
             mLastMotorCheckSummary = "";
         }
@@ -1248,7 +1314,9 @@ public class MainActivity extends EspActivity {
                 getCurrentRawStickPitch(), getCurrentStickYaw());
         setStatusBannerText(wasIdle
                 ? "已发送停桨指令"
-                : "正在体检M1~M4并进入怠速：可随时点起飞或停桨");
+                : (assisted
+                ? "正在体检M1~M4并进入怠速：可随时点起飞或停桨"
+                : "正在体检M1~M4并进入怠速：推油门即可手动接管，或再点停桨"));
         if (mDroneWebClient != null) {
             mDroneWebClient.sendPosHoldCommandAsync(PosHoldTelemetry.CMD_ARM_IDLE,
                     () -> runOnUiThread(() -> setStatusBannerText("电机体检指令发送失败")));
@@ -1311,7 +1379,7 @@ public class MainActivity extends EspActivity {
     }
 
     private void onPhEstopClicked() {
-        if (!mUdpConnected || !PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)) {
+        if (!mUdpConnected) {
             return;
         }
         mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
@@ -1323,11 +1391,15 @@ public class MainActivity extends EspActivity {
             }
             return;
         }
+        boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
         double curHeightM = mLastPosHoldTelemetry != null
                 ? mLastPosHoldTelemetry.currentEstimatedHeightM() : 0.0;
-        if (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND
-                || mPosHoldPhase == PosHoldTelemetry.PHASE_SPINUP
-                || curHeightM < 0.25) {
+        boolean lowOrGround = assisted
+                ? (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND
+                        || mPosHoldPhase == PosHoldTelemetry.PHASE_SPINUP
+                        || curHeightM < 0.25)
+                : (getCurrentStickThrust() < 1000 || curHeightM < 0.25);
+        if (lowOrGround) {
             triggerImmediateEstop();
             return;
         }
@@ -1424,13 +1496,14 @@ public class MainActivity extends EspActivity {
     private void updateHudModeAndHeightPill() {
         if (mHudModeLabel == null) return;
         boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
-        if (!assisted) {
-            mHudModeLabel.setText(mUdpConnected ? "手动控制" : "手动待命");
-        } else if (!mUdpConnected || mLastPosHoldTelemetry == null) {
+        int curThr = getCurrentStickThrust();
+        if (mUdpConnected && mLastPosHoldTelemetry != null) {
+            mHudModeLabel.setText(mLastPosHoldTelemetry.formatHudModeLabel(curThr));
+        } else if (!assisted) {
+            mHudModeLabel.setText(mUdpConnected ? (curThr >= 1000 ? "自稳手动" : "自稳待命") : "手动待命");
+        } else {
             mHudModeLabel.setText(mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD
                     ? "定点待命" : "定高待命");
-        } else {
-            mHudModeLabel.setText(mLastPosHoldTelemetry.formatHudModeLabel(getCurrentStickThrust()));
         }
 
         boolean validH = !Float.isNaN(mLatestRelativeHeightM) && !Float.isInfinite(mLatestRelativeHeightM);
@@ -1570,9 +1643,32 @@ public class MainActivity extends EspActivity {
         updateHudModeAndHeightPill();
 
         boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
+        boolean shownMotorCheckThisTick = false;
+        if (data.hasCompletedMotorCheck() && data.mcSeq != mLastShownMcSeq) {
+            mLastShownMcSeq = data.mcSeq;
+            mLastMotorCheckFlags = data.mcFlags;
+            mLastMotorCheckSummary = data.formatMotorCheckSummary();
+            TinyDroneLog.write("MOTOR_CHECK", mLastMotorCheckSummary);
+            if (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
+                setStatusBannerText(mLastMotorCheckSummary);
+                shownMotorCheckThisTick = true;
+            }
+        }
         if (!assisted) {
             if (mFlightDataView != null) mFlightDataView.setAltitudeHoldState(-1);
             syncPosHoldButtons();
+            if (!shownMotorCheckThisTick) {
+                if (prevIdleMs > 0 && mPosHoldArmedIdleMs == 0
+                        && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
+                    setStatusBannerText(!mLastMotorCheckSummary.isEmpty()
+                            ? (mLastMotorCheckSummary + " · 已停桨待命")
+                            : "电机体检怠速已结束，当前处于自稳待命");
+                } else if (mPosHoldPhase == PosHoldTelemetry.PHASE_ESTOP
+                        && prevPhase != PosHoldTelemetry.PHASE_ESTOP) {
+                    setStatusBannerText("急停已锁定：请确认安全后点击解除急停");
+                }
+            }
+            updateFlightData();
             return;
         }
 
@@ -1637,17 +1733,6 @@ public class MainActivity extends EspActivity {
         }
 
         syncPosHoldButtons();
-
-        boolean shownMotorCheckThisTick = false;
-        if (data.hasCompletedMotorCheck() && data.mcSeq != mLastShownMcSeq) {
-            mLastShownMcSeq = data.mcSeq;
-            mLastMotorCheckSummary = data.formatMotorCheckSummary();
-            TinyDroneLog.write("MOTOR_CHECK", mLastMotorCheckSummary);
-            if (!justSavedAutoLog && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
-                setStatusBannerText(mLastMotorCheckSummary);
-                shownMotorCheckThisTick = true;
-            }
-        }
 
         String reasonText = PosHoldTelemetry.reasonLabel(mPosHoldReason);
         boolean isPosHold = (mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
@@ -1735,7 +1820,7 @@ public class MainActivity extends EspActivity {
                             + ")：可点体检检测电机，或直接点起飞"
                             + (isAutoSaveLogEnabled() ? "（自动保存日志）" : ""));
                 } else {
-                    setStatusBannerText("UDP 控制与高清图传已连接");
+                    setStatusBannerText("自稳就绪：油门归零时可点体检检测电机，或推油门起飞");
                 }
             } else {
                 mControlReady = false;
@@ -1808,12 +1893,17 @@ public class MainActivity extends EspActivity {
     private void syncPosHoldButtons() {
         boolean isPosHold = (mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
         boolean isAssisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
-        boolean idleActive = isAssisted
-                && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND
-                && mPosHoldArmedIdleMs > 0;
+        boolean idleActive = (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && mPosHoldArmedIdleMs > 0);
+        boolean manualThrottleActive = !isAssisted && getCurrentStickThrust() >= 1000;
 
         if (mActionDock != null) {
-            mActionDock.setVisibility(isAssisted ? View.VISIBLE : View.GONE);
+            mActionDock.setVisibility(View.VISIBLE);
+        }
+        if (mPhTakeoffBtn != null) {
+            mPhTakeoffBtn.setVisibility(isAssisted ? View.VISIBLE : View.GONE);
+        }
+        if (mPhLandBtn != null) {
+            mPhLandBtn.setVisibility(isAssisted ? View.VISIBLE : View.GONE);
         }
         if (mPosHoldDiagView != null) {
             boolean showDiag = isAssisted && mUdpConnected && isShowDetailDiagEnabled();
@@ -1821,8 +1911,8 @@ public class MainActivity extends EspActivity {
         }
 
         if (mSettingsCircleBtn != null) {
-            boolean lockSettings = mUdpConnected && isAssisted
-                    && (mPosHoldPhase != PosHoldTelemetry.PHASE_GROUND || idleActive);
+            boolean lockSettings = mUdpConnected
+                    && (mPosHoldPhase != PosHoldTelemetry.PHASE_GROUND || idleActive || manualThrottleActive);
             mSettingsCircleBtn.setEnabled(!lockSettings);
             mSettingsCircleBtn.setAlpha(lockSettings ? 0.38f : 1.0f);
             if (lockSettings && mSettingsOverlay != null && mSettingsOverlay.getVisibility() == View.VISIBLE) {
@@ -1836,15 +1926,14 @@ public class MainActivity extends EspActivity {
 
         applyStatusBannerVerticalMargin();
 
-        if (!isAssisted) return;
-
         boolean ready = mUdpConnected && mControlReady;
         if (mPhIdleBtn != null) {
-            boolean en = ready && (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND);
+            boolean en = ready && (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND)
+                    && (isAssisted || idleActive || !manualThrottleActive);
             mPhIdleBtn.setEnabled(en);
             mPhIdleBtn.setAlpha(en ? 1.0f : 0.40f);
             if (idleActive) {
-                int remainSec = Math.max(1, Math.min(5, (int) Math.ceil(mPosHoldArmedIdleMs / 1000.0)));
+                int remainSec = Math.max(1, Math.min(7, (int) Math.ceil(mPosHoldArmedIdleMs / 1000.0)));
                 mPhIdleBtn.setText("停桨(" + remainSec + "s)");
                 mPhIdleBtn.setBackgroundResource(R.drawable.hud_action_idle_active_bg);
                 mPhIdleBtn.setTextColor(Color.WHITE);
@@ -1854,12 +1943,12 @@ public class MainActivity extends EspActivity {
                 mPhIdleBtn.setTextColor(Color.parseColor("#FFE29A"));
             }
         }
-        if (mPhTakeoffBtn != null) {
+        if (isAssisted && mPhTakeoffBtn != null) {
             boolean en = ready && (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND);
             mPhTakeoffBtn.setEnabled(en);
             mPhTakeoffBtn.setAlpha(en ? 1.0f : 0.40f);
         }
-        if (mPhLandBtn != null) {
+        if (isAssisted && mPhLandBtn != null) {
             boolean en = ready && (mPosHoldPhase != PosHoldTelemetry.PHASE_ESTOP);
             mPhLandBtn.setEnabled(en);
             mPhLandBtn.setAlpha(en ? 1.0f : 0.40f);
@@ -1942,11 +2031,11 @@ public class MainActivity extends EspActivity {
         if (!(rawLp instanceof RelativeLayout.LayoutParams)) return;
         RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) rawLp;
         boolean portrait = isCurrentlyPortrait();
-        boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
+        boolean dockVisible = (mActionDock != null && mActionDock.getVisibility() == View.VISIBLE);
         if (portrait) {
-            lp.bottomMargin = dp(assisted ? 242f : 200f);
+            lp.bottomMargin = dp(dockVisible ? 242f : 200f);
         } else {
-            lp.bottomMargin = dp(assisted ? 58f : 16f);
+            lp.bottomMargin = dp(dockVisible ? 58f : 16f);
         }
         mPosHoldStatusBanner.setLayoutParams(lp);
     }
@@ -2085,8 +2174,9 @@ public class MainActivity extends EspActivity {
             mJoystickViewRight.setLayoutParams(lp);
         }
 
+        boolean dockVisible = (mActionDock == null || mActionDock.getVisibility() == View.VISIBLE);
         int stickBottomMargin = portrait
-                ? dp(PosHoldTelemetry.isAssistedMode(mCurrentFlightMode) ? 64f : 18f)
+                ? dp(dockVisible ? 64f : 18f)
                 : dp(12f);
         int sideMarginBase = portrait ? dp(14f) : Math.max(dp(18f), Math.round(screenW * 0.03f));
 
@@ -2206,9 +2296,9 @@ public class MainActivity extends EspActivity {
 
     private void showFlightDiagnostics() {
         final FlightDiagnostics recorder = flightDiagnostics;
-        final File saved = new File(getFilesDir(), "TinyDrone-flight.csv");
-        String diagMsg = (recorder == null ? "通过 Wi-Fi 连接后可录制飞控遥测。" : recorder.result)
-                + "\n\nApp连接与帧率日志路径：\n" + TinyDroneLog.getPath();
+        final File saved = new File(getFilesDir(), "TinyDrone-flight-staging.csv");
+        String diagMsg = (recorder == null ? "通过 Wi-Fi 连接后可录制飞控遥测（按时间戳保存至 Download）。" : recorder.result)
+                + "\n\nApp运行日志路径：\n" + TinyDroneLog.getPath();
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle("飞行诊断")
                 .setMessage(diagMsg)
@@ -2216,10 +2306,28 @@ public class MainActivity extends EspActivity {
         if (recorder != null && recorder.isAlive()) {
             dialog.setPositiveButton("停止录制", (d, which) -> {
                 recorder.recording = false;
-                showToastie("正在保存。保存后可从「飞行诊断」导出。");
+                new Thread(() -> {
+                    try {
+                        recorder.join(3500L);
+                    } catch (InterruptedException ignored) {
+                    }
+                    if (isAutoSaveLogEnabled() && saved.exists() && saved.length() > 0L) {
+                        String tsName = "TinyDrone-flight-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
+                        String dlPath = PosHoldCsvLogger.saveFileToDownloads(MainActivity.this, saved, tsName);
+                        if (dlPath != null) {
+                            showToastie("诊断日志已保存至 " + dlPath);
+                        }
+                    } else if (!isAutoSaveLogEnabled()) {
+                        showToastie("诊断已停止（自动保存日志已关闭，未写入 Download）");
+                    }
+                }, "flight-diag-save").start();
             });
         } else {
             dialog.setPositiveButton("开始录制", (d, which) -> {
+                if (!isAutoSaveLogEnabled()) {
+                    showToastie("请先在设置中开启「自动保存日志」");
+                    return;
+                }
                 EspUdpDriver driver = mPresenter.getDiagnosticDriver();
                 if (driver == null) {
                     showToastie("请先连接无人机 Wi-Fi");
@@ -2235,14 +2343,11 @@ public class MainActivity extends EspActivity {
                     showToastie("无法创建诊断文件");
                 }
             });
-            if (saved.length() > 0 && Build.VERSION.SDK_INT >= 19) {
-                dialog.setNeutralButton("导出 CSV", (d, which) -> {
-                    exportDiagnostics = saved;
-                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("text/csv");
-                    intent.putExtra(Intent.EXTRA_TITLE, exportDiagnostics.getName());
-                    startActivityForResult(intent, SAVE_FLIGHT_DIAGNOSTICS);
+            if (isAutoSaveLogEnabled() && saved.length() > 0) {
+                dialog.setNeutralButton("保存到 Download", (d, which) -> {
+                    String tsName = "TinyDrone-flight-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
+                    String dlPath = PosHoldCsvLogger.saveFileToDownloads(MainActivity.this, saved, tsName);
+                    showToastie(dlPath != null ? ("已保存至 " + dlPath) : "保存失败");
                 });
             }
         }
@@ -2331,6 +2436,7 @@ public class MainActivity extends EspActivity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String permissions[], int[] grantResults) {
+        TinyDroneLog.retryFlushPending();
         if (requestCode == MY_PERMISSIONS_REQUEST_LOCATION) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 checkLocationSettings();
@@ -2401,6 +2507,7 @@ public class MainActivity extends EspActivity {
         applyResponsiveLayoutForOrientation();
         refreshSettingsModalFromPreferences();
         setHideyBar();
+        TinyDroneLog.setEnabled(this, isAutoSaveLogEnabled());
         if (!isAutoSaveLogEnabled() && mPosHoldCsvLogger.isAutoLogging()) {
             mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
             mPosHoldCsvLogger.cancelLogging();
@@ -2542,6 +2649,14 @@ public class MainActivity extends EspActivity {
             mFlightDataView.updateFlightData(
                     mController.getPitch(), mController.getRoll(),
                     mController.getThrust(), mController.getYaw());
+        }
+        if (!PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)) {
+            boolean activeNow = getCurrentStickThrust() >= 1000;
+            if (activeNow != mStabilizeThrottleActive) {
+                mStabilizeThrottleActive = activeNow;
+                updateHudModeAndHeightPill();
+                syncPosHoldButtons();
+            }
         }
     }
 

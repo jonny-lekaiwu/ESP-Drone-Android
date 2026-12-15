@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -33,7 +34,8 @@ public final class PosHoldCsvLogger {
             + "tof_mm,tof_raw_mm,tof_status,tof_ok,tof_poll_ms,tof_valid_ms,tof_ekf_ms,"
             + "flow_mot,flow_squal,flow_shutter,flow_dx,flow_dy,flow_poll_ms,flow_mot_ms,"
             + "battery_v,link_age_ms,stick_thr,stick_roll,stick_pitch,stick_yaw,"
-            + "xy_intent,err_x,err_y,err_xy";
+            + "xy_intent,err_x,err_y,err_xy,"
+            + "mc_state,mc_flags,mc_vib1,mc_vib2,mc_vib3,mc_vib4,mc_sag1,mc_sag2,mc_sag3,mc_sag4";
 
     private static final int MAX_ROWS = 12000;
 
@@ -269,7 +271,11 @@ public final class PosHoldCsvLogger {
                 + xyIntent + ","
                 + fmtNum(errX, 3) + ","
                 + fmtNum(errY, 3) + ","
-                + fmtNum(errXY, 3);
+                + fmtNum(errXY, 3) + ","
+                + d.mcState + ","
+                + d.mcFlags + ","
+                + d.mcVib[0] + "," + d.mcVib[1] + "," + d.mcVib[2] + "," + d.mcVib[3] + ","
+                + d.mcSag[0] + "," + d.mcSag[1] + "," + d.mcSag[2] + "," + d.mcSag[3];
 
         mRows.add(row);
         if (mRows.size() > MAX_ROWS) {
@@ -286,7 +292,7 @@ public final class PosHoldCsvLogger {
         return String.format(Locale.US, "%." + digits + "f", val);
     }
 
-    private static String formatTimestampForFile() {
+    public static String formatTimestampForFile() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US);
         return sdf.format(new Date());
     }
@@ -297,7 +303,45 @@ public final class PosHoldCsvLogger {
         return sdf.format(new Date());
     }
 
-    private static String saveCsvToDownloads(Context context, String filename, String csvContent) {
+    private static File resolveUniqueFile(File dir, String filename) {
+        File candidate = new File(dir, filename);
+        if (!candidate.exists()) {
+            return candidate;
+        }
+        int dot = filename.lastIndexOf('.');
+        String stem = (dot > 0) ? filename.substring(0, dot) : filename;
+        String ext = (dot > 0) ? filename.substring(dot) : "";
+        for (int n = 2; n <= 999; n++) {
+            File next = new File(dir, stem + "-" + n + ext);
+            if (!next.exists()) {
+                return next;
+            }
+        }
+        return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
+    }
+
+    public static String saveFileToDownloads(Context context, File sourceFile, String filename) {
+        if (context == null || sourceFile == null || !sourceFile.exists() || sourceFile.length() <= 0L) {
+            return null;
+        }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(sourceFile.length(), 1024 * 1024));
+        byte[] buf = new byte[8192];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(sourceFile)) {
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        try {
+            return saveCsvToDownloads(context, filename, bos.toString("UTF-8"));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    public static String saveCsvToDownloads(Context context, String filename, String csvContent) {
         if (context == null) return filename;
         byte[] bytes;
         try {
@@ -305,16 +349,8 @@ public final class PosHoldCsvLogger {
         } catch (IOException e) {
             return filename;
         }
-        // Always keep an internal copy as backup
-        try {
-            File internalCopy = new File(context.getFilesDir(), filename);
-            try (FileOutputStream fos = new FileOutputStream(internalCopy)) {
-                fos.write(bytes);
-            }
-        } catch (Throwable ignored) {
-        }
 
-        // Write to public Downloads directory (MediaStore on Android 10+, public dir on <= 9)
+        // Write directly to public Downloads directory with unique timestamped filename (never overwrites)
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 ContentResolver resolver = context.getContentResolver();
@@ -345,7 +381,7 @@ public final class PosHoldCsvLogger {
         try {
             File dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             if (dlDir != null && (dlDir.exists() || dlDir.mkdirs())) {
-                File out = new File(dlDir, filename);
+                File out = resolveUniqueFile(dlDir, filename);
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(bytes);
                     fos.flush();
@@ -355,18 +391,18 @@ public final class PosHoldCsvLogger {
                             context, new String[]{out.getAbsolutePath()}, new String[]{"text/csv"}, null);
                 } catch (Throwable ignored) {
                 }
-                return "Download/" + filename;
+                return "Download/" + out.getName();
             }
         } catch (Throwable ignored) {
         }
         try {
             File extDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (extDir != null && (extDir.exists() || extDir.mkdirs())) {
-                File out = new File(extDir, filename);
+                File out = resolveUniqueFile(extDir, filename);
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(bytes);
                     fos.flush();
-                    return "Android/data/" + context.getPackageName() + "/files/Download/" + filename;
+                    return "Android/data/" + context.getPackageName() + "/files/Download/" + out.getName();
                 }
             }
         } catch (Throwable ignored) {

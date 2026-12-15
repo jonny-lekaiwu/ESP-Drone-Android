@@ -192,7 +192,7 @@
     <string name="hud_settings_advanced">高级设置</string>
     <string name="hud_settings_close">关闭</string>
     <string name="preferences_auto_save_log_title">自动保存日志</string>
-    <string name="preferences_auto_save_log_summary">一键起飞时自动记录飞行遥测，落地后自动保存 CSV 到下载目录(Downloads)</string>
+    <string name="preferences_auto_save_log_summary">开启后自动将飞行遥测(CSV)与App运行日志(LOG)按时间戳保存至下载目录(Download)</string>
     <string name="preferences_show_detail_diag_title">显示详细数据</string>
     <string name="preferences_show_detail_diag_summary">定高/定点模式下在图传顶部显示传感器、姿态与电机实时数据</string>
     <string name="preferences_pdca_learning_title">优化悬停</string>

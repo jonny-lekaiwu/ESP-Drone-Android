@@ -336,34 +336,28 @@ public class EspUdpDriver extends CrtpDriver {
                         Log.w(TAG, "Receive Invalid packet");
                         continue;
                     }
-                    FlightDiagnostics recorder = diagnostics;
-                    if (recorder != null) recorder.onPacket(data);
-                    if (data.length == 11 && (data[0] & 0xff) == 0xf3 && (data[1] & 0xff) == 0x05) {
-                        ByteBuffer telemetry = ByteBuffer.wrap(data, 2, 9).order(ByteOrder.LITTLE_ENDIAN);
-                        float battery = telemetry.getFloat();
-                        short heightMm = telemetry.getShort();
-                        int flightMode = telemetry.get() & 0xff;
-                        int ridOperationState = telemetry.get() & 0xff;
-                        int altitudeHoldState = telemetry.get() & 0xff;
-                        float relativeHeight = heightMm == Short.MIN_VALUE ? Float.NaN : heightMm / 1000.0f;
-                        if (mActivity instanceof MainActivity) {
-                            MainActivity mainActivity = (MainActivity) mActivity;
-                            mainActivity.setBatteryLevel(battery);
-                            mainActivity.setFlightTelemetry(relativeHeight, flightMode, ridOperationState);
-                            boolean assistedMode = flightMode == 0x01 || flightMode == 0x02;
-                            mainActivity.configureAltitudeHoldControl(assistedMode);
-                            mainActivity.setAltitudeHoldState(assistedMode ? altitudeHoldState : -1);
-                            if (flightMode == 0x01 && altitudeHoldState == 0x00) {
-                                mainActivity.lockAltitudeHoldAfterLanding();
-                            }
+                    // Controller telemetry format: port 8/channel 1, id 0,
+                    // then a little-endian IEEE-754 battery voltage.
+                    int header = data[0] & 0xff;
+                    if (((header >> 4) & 0x0f) == 8 && (header & 0x03) == 1 &&
+                            data.length >= 6 && data[1] == 0) {
+                        float voltage = ByteBuffer.wrap(data, 2, 4)
+                                .order(ByteOrder.LITTLE_ENDIAN).getFloat();
+                        if (voltage >= 0.0f && voltage <= 10.0f && mActivity instanceof MainActivity) {
+                            ((MainActivity) mActivity).setBatteryLevel(voltage);
                         }
-                        continue;
+                        if (data.length >= 13 && mActivity instanceof MainActivity) {
+                            float relativeHeight = ByteBuffer.wrap(data, 6, 4)
+                                    .order(ByteOrder.LITTLE_ENDIAN).getFloat();
+                            ((MainActivity) mActivity).setFlightTelemetry(
+                                    relativeHeight, data[10] & 0xff, data[12] & 0xff);
+                            FlightDiagnostics recorder = diagnostics;
+                            if (recorder != null) recorder.receiveFlightMode(data);
+                        }
                     }
-                    if (data.length >= 6 && data[0] == (byte) 0xff && data[1] == 0x01) {
-                        float battery = ByteBuffer.wrap(data, 2, 4).order(ByteOrder.LITTLE_ENDIAN).getFloat();
-                        if (mActivity instanceof MainActivity) {
-                            ((MainActivity) mActivity).setBatteryLevel(battery);
-                        }
+                    FlightDiagnostics recorder = diagnostics;
+                    if (recorder != null && (data[0] & 0xf0) == 0x50) {
+                        recorder.receive(data);
                         continue;
                     }
                     BlockingQueue<CrtpPacket> q = mmQueue;

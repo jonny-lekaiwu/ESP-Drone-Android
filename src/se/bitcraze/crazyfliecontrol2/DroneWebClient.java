@@ -102,11 +102,23 @@ public final class DroneWebClient {
 
     public synchronized void stop() {
         mDesiredConnected = false;
-        closeWsSocketQuietly();
+        final Socket closingSocket = mWsSocket;
+        final boolean wasOpen = mWsOpen;
+        mWsOpen = false;
         Thread worker = mWorkerThread;
         mWorkerThread = null;
         if (worker != null) {
             worker.interrupt();
+        }
+        if (wasOpen && closingSocket != null && !closingSocket.isClosed()) {
+            Thread closer = new Thread(() -> {
+                sendWsCloseFrameBestEffort();
+                closeWsSocketQuietly();
+            }, "TinyDrone-ws-close");
+            closer.setDaemon(true);
+            closer.start();
+        } else {
+            closeWsSocketQuietly();
         }
     }
 
@@ -148,6 +160,11 @@ public final class DroneWebClient {
     public void sendVideoConfigAsync(final boolean widescreen, final boolean adaptiveQs) {
         mDesiredWidescreen = widescreen;
         mDesiredAdaptiveQs = adaptiveQs;
+        if (mUdpLinkActive && !mWsOpen) {
+            // EspUdpDriver already delivers VQ v3 directly over UDP 2390, and runLoop()
+            // sends VQ v3 as soon as /ws/control opens; avoid churning short HTTP sockets.
+            return;
+        }
         Thread t = new Thread(() -> sendVideoConfigBlocking(widescreen, adaptiveQs), "TinyDrone-vq-cmd");
         t.setDaemon(true);
         t.start();
@@ -156,6 +173,9 @@ public final class DroneWebClient {
     public boolean sendVideoConfigBlocking(boolean widescreen, boolean adaptiveQs) {
         byte[] payload = buildVqV3Payload(widescreen, adaptiveQs);
         if (mWsOpen && sendWsBinaryFrame(payload)) {
+            return true;
+        }
+        if (mUdpLinkActive) {
             return true;
         }
         return postControlHttpBlocking(payload, 750);
@@ -228,6 +248,7 @@ public final class DroneWebClient {
         conn.setConnectTimeout(timeoutMs);
         conn.setReadTimeout(timeoutMs);
         conn.setUseCaches(false);
+        conn.setRequestProperty("Connection", "close");
         return conn;
     }
 
@@ -372,7 +393,7 @@ public final class DroneWebClient {
                     }
                 }
             } catch (IOException e) {
-                if (mDesiredConnected) {
+                if (mDesiredConnected && !mUdpLinkActive) {
                     PosHoldTelemetry fallback = fetchTelemetryHttpBlocking(600);
                     if (fallback != null && mListener != null) {
                         mKnownFlightMode = fallback.flightMode;
@@ -540,6 +561,23 @@ public final class DroneWebClient {
             int n = in.read(dst, off, len - off);
             if (n < 0) throw new EOFException();
             off += n;
+        }
+    }
+
+    private void sendWsCloseFrameBestEffort() {
+        byte[] mask = new byte[4];
+        mRandom.nextBytes(mask);
+        synchronized (mWsWriteLock) {
+            OutputStream out = mWsOut;
+            mWsOut = null;
+            if (out == null) return;
+            try {
+                out.write(0x88); // FIN | Close (opcode 0x8)
+                out.write(0x80); // MASK | payload len 0
+                out.write(mask);
+                out.flush();
+            } catch (IOException ignored) {
+            }
         }
     }
 

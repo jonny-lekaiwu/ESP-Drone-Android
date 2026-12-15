@@ -11,21 +11,21 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import java.lang.ref.WeakReference;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
-import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.Iterator;
-import java.util.List;
 
 /**
- * Pins TinyDrone's UDP control (2399->2390), UDP video (5000), and WebSocket/HTTP (80) sockets
- * explicitly to the no-Internet drone SoftAP (192.168.26.x) while holding an Android 10+
- * WIFI_MODE_FULL_LOW_LATENCY lock so the Wi-Fi radio does not enter 802.11 power-save sleep
- * or run periodic 1s off-channel roaming scans during flight.
+ * Shock-free SoftAP Wi-Fi network keeper & low-latency WifiLock manager:
+ * 1. warmUp() pre-registers the TRANSPORT_WIFI (without NET_CAPABILITY_INTERNET) NetworkRequest
+ *    once at Activity startup so clicking "连接" NEVER triggers an asynchronous netd route bounce
+ *    or mid-stream socket reset 400 ms after connecting.
+ * 2. Never calls bindProcessToNetwork() or bindSocket() on already-open, actively-transmitting
+ *    sockets inside onAvailable(); sockets bind once at creation time (and re-bind only if send()
+ *    actually encounters a route IOException).
+ * 3. Holds Android 10+ WIFI_MODE_FULL_LOW_LATENCY (4) lock during active flight sessions.
  */
 public final class WifiLinkBooster {
 
@@ -36,7 +36,6 @@ public final class WifiLinkBooster {
 
     private static final Object sLock = new Object();
     private static final Handler sMainHandler = new Handler(Looper.getMainLooper());
-    private static final List<WeakReference<DatagramSocket>> sTrackedUdpSockets = new ArrayList<>();
 
     private static WifiManager.WifiLock sWifiLock;
     private static ConnectivityManager.NetworkCallback sNetworkCallback;
@@ -47,24 +46,45 @@ public final class WifiLinkBooster {
     private WifiLinkBooster() {
     }
 
+    /** Pre-pin TRANSPORT_WIFI at Activity startup so connect() experiences zero 400ms netd shock. */
+    public static void warmUp(Context context) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        synchronized (sLock) {
+            ensureWifiRequestRegisteredLocked(appCtx);
+            if (sPinnedWifiNetwork == null) {
+                sPinnedWifiNetwork = scanActiveWifiNetwork(appCtx);
+            }
+        }
+    }
+
     public static void acquireForSession(Context context, Runnable onWifiTrulyLost) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
         synchronized (sLock) {
             sSessionActive = true;
             sWifiLostListener = onWifiTrulyLost;
-            acquireLowLatencyWifiLockLocked(appCtx);
-            registerDroneWifiRequestLocked(appCtx);
-            Network currentWifi = findActiveWifiNetwork(appCtx);
-            if (currentWifi != null) {
-                sPinnedWifiNetwork = currentWifi;
-                bindProcessToWifiLocked(appCtx, currentWifi);
-                rebindTrackedSocketsLocked(currentWifi);
+            sMainHandler.removeCallbacksAndMessages(null);
+            ensureWifiRequestRegisteredLocked(appCtx);
+            if (sPinnedWifiNetwork == null) {
+                sPinnedWifiNetwork = scanActiveWifiNetwork(appCtx);
             }
+            acquireLowLatencyWifiLockLocked(appCtx);
         }
     }
 
-    public static void release(Context context) {
+    /** Releases session WifiLock while keeping the pre-warmed NetworkCallback steady. */
+    public static void endSession(Context context) {
+        synchronized (sLock) {
+            sSessionActive = false;
+            sWifiLostListener = null;
+            sMainHandler.removeCallbacksAndMessages(null);
+            releaseWifiLockLocked();
+        }
+    }
+
+    /** Full teardown when MainActivity is destroyed. */
+    public static void shutdownAll(Context context) {
         final Context appCtx = (context != null) ? context.getApplicationContext() : null;
         synchronized (sLock) {
             sSessionActive = false;
@@ -74,45 +94,35 @@ public final class WifiLinkBooster {
             releaseWifiLockLocked();
             if (appCtx != null) {
                 unregisterWifiRequestLocked(appCtx);
-                bindProcessToWifiLocked(appCtx, null);
             }
         }
     }
 
-    public static void registerAndBindDatagramSocket(Context context, DatagramSocket socket) {
-        if (socket == null || socket.isClosed()) return;
-        synchronized (sLock) {
-            pruneClosedSocketsLocked();
-            boolean exists = false;
-            for (WeakReference<DatagramSocket> ref : sTrackedUdpSockets) {
-                if (ref.get() == socket) {
-                    exists = true;
-                    break;
-                }
-            }
-            if (!exists) {
-                sTrackedUdpSockets.add(new WeakReference<>(socket));
-            }
-        }
-        bindDatagramSocket(context, socket);
+    /** Binds a newly created DatagramSocket once before its first send/receive. */
+    public static boolean bindNewDatagramSocket(Context context, DatagramSocket socket) {
+        return bindDatagramSocketInternal(context, socket, false);
     }
 
-    public static boolean bindDatagramSocket(Context context, DatagramSocket socket) {
+    /** Called ONLY when an active DatagramSocket.send() hits an IOException (e.g. 4G/5G route shift). */
+    public static boolean rebindDatagramSocketOnError(Context context, DatagramSocket socket) {
+        return bindDatagramSocketInternal(context, socket, true);
+    }
+
+    private static boolean bindDatagramSocketInternal(
+            Context context, DatagramSocket socket, boolean forceRefresh) {
         if (socket == null || socket.isClosed()) return false;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
             return false;
         }
-        Network wifi = sPinnedWifiNetwork;
-        if (wifi == null && context != null) {
-            wifi = findActiveWifiNetwork(context.getApplicationContext());
-        }
+        Context appCtx = (context != null) ? context.getApplicationContext() : null;
+        Network wifi = forceRefresh ? scanActiveWifiNetwork(appCtx) : findActiveWifiNetwork(appCtx);
         if (wifi == null) return false;
         try {
+            sPinnedWifiNetwork = wifi;
             wifi.bindSocket(socket);
             return true;
         } catch (Throwable t) {
-            Network fresh = (context != null)
-                    ? findActiveWifiNetwork(context.getApplicationContext()) : null;
+            Network fresh = scanActiveWifiNetwork(appCtx);
             if (fresh != null && fresh != wifi) {
                 try {
                     sPinnedWifiNetwork = fresh;
@@ -131,16 +141,33 @@ public final class WifiLinkBooster {
             return null;
         }
         Network pinned = sPinnedWifiNetwork;
+        if (pinned != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager)
+                        context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm == null) return pinned;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(pinned);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return pinned;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        Network scanned = scanActiveWifiNetwork(context);
+        if (scanned != null) {
+            sPinnedWifiNetwork = scanned;
+        }
+        return scanned;
+    }
+
+    private static Network scanActiveWifiNetwork(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            return null;
+        }
         try {
             ConnectivityManager cm = (ConnectivityManager)
                     context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return pinned;
-            if (pinned != null) {
-                NetworkCapabilities pinnedCaps = cm.getNetworkCapabilities(pinned);
-                if (pinnedCaps != null && pinnedCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    return pinned;
-                }
-            }
+            if (cm == null) return null;
             Network[] networks = cm.getAllNetworks();
             if (networks == null) return null;
             for (Network net : networks) {
@@ -222,7 +249,7 @@ public final class WifiLinkBooster {
         }
     }
 
-    private static void registerDroneWifiRequestLocked(final Context appCtx) {
+    private static void ensureWifiRequestRegisteredLocked(final Context appCtx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
         if (sNetworkCallback != null) return;
         try {
@@ -230,38 +257,36 @@ public final class WifiLinkBooster {
                     appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return;
 
-            NetworkRequest.Builder builder = new NetworkRequest.Builder()
+            NetworkRequest req = new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
 
             ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
                     synchronized (sLock) {
-                        if (!sSessionActive) return;
+                        // Cache the Wi-Fi Network handle quietly WITHOUT calling bindProcessToNetwork
+                        // or re-binding live sockets (which caused 400ms post-connect TCP RST / pause)!
                         sPinnedWifiNetwork = network;
                         sMainHandler.removeCallbacksAndMessages(null);
-                        bindProcessToWifiLocked(appCtx, network);
-                        rebindTrackedSocketsLocked(network);
                     }
-                    TinyDroneLog.write("WIFI", "Pinned drone TRANSPORT_WIFI network available");
+                    TinyDroneLog.write("WIFI", "Drone TRANSPORT_WIFI handle cached");
                 }
 
                 @Override
                 public void onLost(Network network) {
                     synchronized (sLock) {
-                        if (!sSessionActive) return;
                         if (sPinnedWifiNetwork != null && sPinnedWifiNetwork.equals(network)) {
                             sPinnedWifiNetwork = null;
                         }
-                        Network replacement = findActiveWifiNetwork(appCtx);
+                        Network replacement = scanActiveWifiNetwork(appCtx);
                         if (replacement != null) {
                             sPinnedWifiNetwork = replacement;
-                            bindProcessToWifiLocked(appCtx, replacement);
-                            rebindTrackedSocketsLocked(replacement);
                             return;
                         }
-                        // Confirm after 650 ms grace period that drone SoftAP is truly gone
+                        if (!sSessionActive) return;
+
                         sMainHandler.removeCallbacksAndMessages(null);
                         sMainHandler.postDelayed(new Runnable() {
                             @Override
@@ -269,11 +294,9 @@ public final class WifiLinkBooster {
                                 Runnable lostCb = null;
                                 synchronized (sLock) {
                                     if (!sSessionActive) return;
-                                    Network checkNet = findActiveWifiNetwork(appCtx);
+                                    Network checkNet = scanActiveWifiNetwork(appCtx);
                                     if (checkNet != null) {
                                         sPinnedWifiNetwork = checkNet;
-                                        bindProcessToWifiLocked(appCtx, checkNet);
-                                        rebindTrackedSocketsLocked(checkNet);
                                         return;
                                     }
                                     if (hasDroneSubnetInterface()) {
@@ -286,40 +309,19 @@ public final class WifiLinkBooster {
                                     lostCb.run();
                                 }
                             }
-                        }, 650L);
+                        }, 800L);
                     }
                 }
             };
 
-            cm.requestNetwork(builder.build(), cb);
+            try {
+                cm.requestNetwork(req, cb);
+            } catch (Throwable restricted) {
+                cm.registerNetworkCallback(req, cb);
+            }
             sNetworkCallback = cb;
         } catch (Throwable t) {
-            // Fallback to registerNetworkCallback if CHANGE_NETWORK_STATE restricted by OEM policy
-            try {
-                ConnectivityManager cm = (ConnectivityManager)
-                        appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (cm != null && sNetworkCallback == null) {
-                    NetworkRequest req = new NetworkRequest.Builder()
-                            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            .build();
-                    ConnectivityManager.NetworkCallback fallbackCb = new ConnectivityManager.NetworkCallback() {
-                        @Override
-                        public void onAvailable(Network network) {
-                            synchronized (sLock) {
-                                if (!sSessionActive) return;
-                                sPinnedWifiNetwork = network;
-                                bindProcessToWifiLocked(appCtx, network);
-                                rebindTrackedSocketsLocked(network);
-                            }
-                        }
-                    };
-                    cm.registerNetworkCallback(req, fallbackCb);
-                    sNetworkCallback = fallbackCb;
-                }
-            } catch (Throwable ignored) {
-            }
-            Log.w(TAG, "requestNetwork fallback: " + t.getMessage());
+            Log.w(TAG, "Wi-Fi callback registration skipped: " + t.getMessage());
         }
     }
 
@@ -335,51 +337,6 @@ public final class WifiLinkBooster {
         } catch (Throwable ignored) {
         } finally {
             sNetworkCallback = null;
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private static void bindProcessToWifiLocked(Context appCtx, Network wifiNetwork) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
-        try {
-            ConnectivityManager cm = (ConnectivityManager)
-                    appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                cm.bindProcessToNetwork(wifiNetwork);
-            } else {
-                ConnectivityManager.setProcessDefaultNetwork(wifiNetwork);
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "bindProcessToNetwork skipped: " + t.getMessage());
-        }
-    }
-
-    private static void rebindTrackedSocketsLocked(Network wifiNetwork) {
-        if (wifiNetwork == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
-            return;
-        }
-        Iterator<WeakReference<DatagramSocket>> it = sTrackedUdpSockets.iterator();
-        while (it.hasNext()) {
-            DatagramSocket sock = it.next().get();
-            if (sock == null || sock.isClosed()) {
-                it.remove();
-                continue;
-            }
-            try {
-                wifiNetwork.bindSocket(sock);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private static void pruneClosedSocketsLocked() {
-        Iterator<WeakReference<DatagramSocket>> it = sTrackedUdpSockets.iterator();
-        while (it.hasNext()) {
-            DatagramSocket sock = it.next().get();
-            if (sock == null || sock.isClosed()) {
-                it.remove();
-            }
         }
     }
 }

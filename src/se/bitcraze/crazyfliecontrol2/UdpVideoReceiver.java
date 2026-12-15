@@ -77,11 +77,6 @@ public final class UdpVideoReceiver extends Thread {
         mVideoExpectedSince = expected ? System.currentTimeMillis() : 0;
         if (!expected) {
             mReceivedFrameCounter.set(0);
-        } else {
-            DatagramSocket sock = mSocket;
-            if (sock != null && !sock.isClosed()) {
-                WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, sock);
-            }
         }
     }
 
@@ -112,8 +107,8 @@ public final class UdpVideoReceiver extends Thread {
                 try {
                     socket.receive(packet);
                 } catch (SocketTimeoutException timeout) {
-                    if (mVideoExpected) {
-                        WifiLinkBooster.bindDatagramSocket(mAppContext, socket);
+                    if (mVideoExpected && mReceivedFrameCounter.get() == 0) {
+                        WifiLinkBooster.rebindDatagramSocketOnError(mAppContext, socket);
                     }
                     long now = System.currentTimeMillis();
                     if (mVideoExpected && now - mVideoExpectedSince > 3000 &&
@@ -220,7 +215,7 @@ public final class UdpVideoReceiver extends Thread {
                     Log.w(TAG, "Large receive buffer unavailable; using system default", e);
                 }
                 candidate.bind(new InetSocketAddress(VIDEO_PORT));
-                WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, candidate);
+                WifiLinkBooster.bindNewDatagramSocket(mAppContext, candidate);
                 mSocket = candidate;
                 return candidate;
             } catch (SocketException e) {

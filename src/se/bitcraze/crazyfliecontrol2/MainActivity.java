@@ -255,6 +255,8 @@ public class MainActivity extends EspActivity {
     private UdpVideoReceiver mVideoReceiver;
     private volatile int mDisplayedFrameCount = 0;
     private final AtomicBoolean mVideoLiveUiShown = new AtomicBoolean(false);
+    private boolean mGlSurfacePaused = false;
+    private boolean mResumeUdpAfterPreferences = false;
     private long mVideoFpsWindowStartMs = 0L;
     private boolean mVideoStatsRunning = false;
 
@@ -399,6 +401,7 @@ public class MainActivity extends EspActivity {
 
         mVideoView = (GlVideoSurfaceView) findViewById(R.id.video_view);
         mVideoStatusView = (TextView) findViewById(R.id.video_status);
+        WifiLinkBooster.warmUp(this);
         applyCameraFlipState();
         applyVideoFitState();
         ensureVideoReceiver();
@@ -758,6 +761,8 @@ public class MainActivity extends EspActivity {
         View advBtn = findViewById(R.id.settings_advanced_btn);
         if (advBtn != null) {
             advBtn.setOnClickListener(v -> {
+                mResumeUdpAfterPreferences = mUdpConnected
+                        && mPresenter != null && mPresenter.isUdpSession();
                 closeInAppSettingsModal();
                 Intent intent = new Intent(MainActivity.this, PreferencesActivity.class);
                 startActivity(intent);
@@ -1573,7 +1578,9 @@ public class MainActivity extends EspActivity {
     public void onControlLinkReady() {
         runOnUiThread(() -> {
             mControlReady = true;
-            syncVideoConfigToDroneNow();
+            if (mPresenter == null || !mPresenter.isUdpSession()) {
+                syncVideoConfigToDroneNow();
+            }
             if (mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) {
                 syncPdcaLearningToDrone();
             }
@@ -2071,12 +2078,25 @@ public class MainActivity extends EspActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (mVideoView != null && mGlSurfacePaused) {
+            mVideoView.onResume();
+            mGlSurfacePaused = false;
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
-        if (mVideoView != null) {
+        if (mVideoView != null && mGlSurfacePaused) {
             mVideoView.onResume();
+            mGlSurfacePaused = false;
         }
-        if (mPreferences.getBoolean(PreferencesActivity.KEY_REQUEST_OPEN_FIRMWARE_UPDATE, false)) {
+        boolean openFwRequested = mPreferences.getBoolean(
+                PreferencesActivity.KEY_REQUEST_OPEN_FIRMWARE_UPDATE, false);
+        if (openFwRequested) {
+            mResumeUdpAfterPreferences = false;
             mPreferences.edit()
                     .putBoolean(PreferencesActivity.KEY_REQUEST_OPEN_FIRMWARE_UPDATE, false)
                     .apply();
@@ -2097,15 +2117,25 @@ public class MainActivity extends EspActivity {
         mCarefreeMode = mPreferences.getBoolean(PREF_CAREFREE_MODE, false);
         boolean yawLocked = !mCarefreeMode && mPreferences.getBoolean(PREF_YAW_LOCKED, true);
         applyFlightModeState(mCarefreeMode, yawLocked);
-        resetInputMethod();
+        if (!mUdpConnected) {
+            resetInputMethod();
+            if (mRingEffectButton != null) mRingEffectButton.setEnabled(false);
+            if (mHeadlightButton != null) mHeadlightButton.setEnabled(false);
+            if (mBuzzerSoundButton != null) mBuzzerSoundButton.setEnabled(false);
+        } else if (mController != null) {
+            if (mController instanceof TouchController) {
+                ((TouchController) mController).setAltitudeHoldControl(
+                        PosHoldTelemetry.isAssistedMode(mCurrentFlightMode));
+                ((TouchController) mController).setOuterRingPalmRejection(
+                        mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+            }
+            mController.enable();
+        }
         applyScreenOrientationPolicy(false);
         applyCameraFlipState();
         applyVideoFitState();
         applyResponsiveLayoutForOrientation();
         refreshSettingsModalFromPreferences();
-        if (mRingEffectButton != null) mRingEffectButton.setEnabled(false);
-        if (mHeadlightButton != null) mHeadlightButton.setEnabled(false);
-        if (mBuzzerSoundButton != null) mBuzzerSoundButton.setEnabled(false);
         setHideyBar();
         if (!isAutoSaveLogEnabled() && mPosHoldCsvLogger.isAutoLogging()) {
             mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
@@ -2115,8 +2145,14 @@ public class MainActivity extends EspActivity {
         syncPosHoldButtons();
         if (mDroneWebClient != null) {
             mDroneWebClient.setDesiredVideoConfig(isUdpWidescreenEnabled(), isAdaptiveQsEnabled());
-            if (!mUdpConnected) {
+            if (!mUdpConnected && !mResumeUdpAfterPreferences) {
                 mDroneWebClient.probeFeaturesAsync();
+            }
+        }
+        if (mResumeUdpAfterPreferences) {
+            mResumeUdpAfterPreferences = false;
+            if (!mUdpConnected && !openFwRequested) {
+                connectUDP();
             }
         }
     }
@@ -2132,6 +2168,25 @@ public class MainActivity extends EspActivity {
         Log.d(LOG_TAG, "onPause()");
         mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
         clearPosHoldEstopConfirm();
+        // Translucent system overlays (e.g. Android "This Wi-Fi has no internet access" dialog)
+        // invoke onPause() while MainActivity remains visible: safely center sticks WITHOUT
+        // tearing down the active UDP link or freezing OpenGL video!
+        if (PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)) {
+            centerAssistedSticksImmediate();
+        } else if (mControls != null) {
+            mControls.resetAxisValues();
+            updateFlightData();
+        }
+        if (isFinishing()) {
+            if (mController != null) mController.disable();
+            if (mPresenter != null) mPresenter.disconnect();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        Log.d(LOG_TAG, "onStop()");
         if (mControls != null) {
             mControls.resetAxisValues();
         }
@@ -2139,9 +2194,12 @@ public class MainActivity extends EspActivity {
             mController.disable();
         }
         updateFlightData();
-        mPresenter.disconnect();
-        if (mVideoView != null) {
+        if (mPresenter != null) {
+            mPresenter.disconnect();
+        }
+        if (mVideoView != null && !mGlSurfacePaused) {
             mVideoView.onPause();
+            mGlSurfacePaused = true;
         }
     }
 
@@ -2164,7 +2222,7 @@ public class MainActivity extends EspActivity {
             mVideoReceiver.shutdown();
             mVideoReceiver = null;
         }
-        WifiLinkBooster.release(this);
+        WifiLinkBooster.shutdownAll(this);
         VideoBitmapPool.clear();
         super.onDestroy();
     }

@@ -140,7 +140,7 @@ public class EspUdpDriver extends CrtpDriver {
             } catch (Throwable ignored) {
             }
             sock.bind(new InetSocketAddress(APP_PORT));
-            WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, sock);
+            WifiLinkBooster.bindNewDatagramSocket(mAppContext, sock);
             mSocket = sock;
             TinyDroneLog.write("UDP", "Bound local UDP port " + APP_PORT + " to drone Wi-Fi");
 
@@ -183,7 +183,7 @@ public class EspUdpDriver extends CrtpDriver {
                 mSocket.close();
                 mSocket = null;
             }
-            WifiLinkBooster.release(mAppContext);
+            WifiLinkBooster.endSession(mAppContext);
             notifyConnectionFailed("创建 UDP 控制连接失败");
         }
     }
@@ -192,7 +192,7 @@ public class EspUdpDriver extends CrtpDriver {
     public void disconnect() {
         mMainHandler.removeCallbacksAndMessages(null);
         mRidStationSender.stop();
-        WifiLinkBooster.release(mAppContext);
+        WifiLinkBooster.endSession(mAppContext);
         DatagramSocket sock = mSocket;
         mSocket = null;
         if (sock != null) {
@@ -283,7 +283,7 @@ public class EspUdpDriver extends CrtpDriver {
                     }
                     // NEVER close mmSocket and kill flight control on a transient ENETUNREACH /
                     // ENOBUFS during Android 4G/5G route handoff: re-bind to Wi-Fi and continue!
-                    WifiLinkBooster.bindDatagramSocket(mmContext, mmSocket);
+                    WifiLinkBooster.rebindDatagramSocketOnError(mmContext, mmSocket);
                     long now = SystemClock.elapsedRealtime();
                     if (now - mmLastErrorLogAtMs > 1500L) {
                         mmLastErrorLogAtMs = now;

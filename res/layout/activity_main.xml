@@ -235,6 +235,38 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/yaw_quick_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/hud_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingLeft="11dp"
+                android:paddingRight="11dp">
+
+                <se.bitcraze.crazyfliecontrol2.HudIconView
+                    android:id="@+id/yaw_quick_icon"
+                    android:layout_width="15dp"
+                    android:layout_height="15dp" />
+
+                <TextView
+                    android:id="@+id/yaw_quick_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginLeft="5dp"
+                    android:singleLine="true"
+                    android:text="@string/hud_yaw_locked"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/orientation_quick_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"

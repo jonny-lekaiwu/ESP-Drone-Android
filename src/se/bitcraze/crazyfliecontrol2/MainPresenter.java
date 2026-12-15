@@ -135,6 +135,7 @@ public class MainPresenter {
 
         @Override
         public void connectionLost(final String msg) {
+            TinyDroneLog.write("LINK_ERR", "Connection lost: " + msg);
             if (mainActivity != null) {
                 mainActivity.showToastie(msg);
                 mainActivity.setConnectionButtonDisconnected();
@@ -144,6 +145,7 @@ public class MainPresenter {
 
         @Override
         public void connectionFailed(final String msg) {
+            TinyDroneLog.write("LINK_ERR", "Connection failed: " + msg);
             if (mainActivity != null) {
                 mainActivity.showToastie(msg);
             }
@@ -152,6 +154,7 @@ public class MainPresenter {
 
         @Override
         public void disconnected() {
+            TinyDroneLog.write("LINK", "Driver disconnected");
             if (mainActivity != null) {
                 mainActivity.setConnectionButtonDisconnected();
                 mainActivity.disableButtonsAndResetBatteryLevel();

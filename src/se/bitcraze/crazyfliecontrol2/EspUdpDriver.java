@@ -287,7 +287,7 @@ public class EspUdpDriver extends CrtpDriver {
                     long now = SystemClock.elapsedRealtime();
                     if (now - mmLastErrorLogAtMs > 1500L) {
                         mmLastErrorLogAtMs = now;
-                        Log.w(TAG, "Transient UDP send IOException (re-bound to Wi-Fi): " + e.getMessage());
+                        TinyDroneLog.write("UDP_ERR", "Transient UDP send IOException (re-bound): " + e.getMessage());
                     }
                     try {
                         Thread.sleep(6L);
@@ -369,7 +369,7 @@ public class EspUdpDriver extends CrtpDriver {
                     if (mmSocket.isClosed() || isInterrupted()) {
                         break;
                     }
-                    Log.w(TAG, "receivePacket: IOException: " + e.getMessage());
+                    TinyDroneLog.write("UDP_ERR", "UDP receive IOException: " + e.getMessage());
                 }
             }
             Log.d(TAG, "run: ReceiveThread End");

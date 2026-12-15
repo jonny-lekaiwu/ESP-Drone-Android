@@ -376,6 +376,11 @@
             android:summary="@string/preferences_firmware_update_summary" />
 
         <Preference
+            android:key="pref_export_app_log"
+            android:title="@string/preferences_export_app_log_title"
+            android:summary="@string/preferences_export_app_log_summary" />
+
+        <Preference
             android:key="pref_reset_web_settings"
             android:title="@string/preferences_reset_web_settings_title"
             android:summary="@string/preferences_reset_web_settings_summary" />

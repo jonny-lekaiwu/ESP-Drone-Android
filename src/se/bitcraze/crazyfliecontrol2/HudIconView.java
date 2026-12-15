@@ -19,6 +19,7 @@ public class HudIconView extends View {
     public static final int ICON_ROTATE_PHONE = 1;
     public static final int ICON_GEAR = 2;
     public static final int ICON_CHECKBOX = 3;
+    public static final int ICON_YAW_ROTATE = 4;
 
     private int mIconType = ICON_LINK;
     private int mStrokeColor = Color.argb(235, 255, 255, 255);
@@ -98,6 +99,9 @@ public class HudIconView extends View {
             case ICON_CHECKBOX:
                 drawCheckboxIcon(canvas, s);
                 break;
+            case ICON_YAW_ROTATE:
+                drawYawRotateIcon(canvas, s);
+                break;
             default:
                 break;
         }
@@ -149,6 +153,30 @@ public class HudIconView extends View {
         mPath.lineTo(s * 0.77f, s * 0.77f);
         mPath.lineTo(s * 0.77f, s * 0.64f);
         canvas.drawPath(mPath, mStrokePaint);
+    }
+
+    private void drawYawRotateIcon(Canvas canvas, float s) {
+        mStrokePaint.setColor(mStrokeColor);
+        mStrokePaint.setStrokeWidth(Math.max(1.7f, s * 0.095f));
+
+        // Horizontal 3D yaw-rotation elliptical arc + dual arrowheads + center heading dot
+        mRect.set(s * 0.14f, s * 0.30f, s * 0.86f, s * 0.78f);
+        canvas.drawArc(mRect, 345f, 210f, false, mStrokePaint);
+
+        mPath.reset();
+        mPath.moveTo(s * 0.14f, s * 0.40f);
+        mPath.lineTo(s * 0.14f, s * 0.56f);
+        mPath.lineTo(s * 0.30f, s * 0.56f);
+        canvas.drawPath(mPath, mStrokePaint);
+
+        mPath.reset();
+        mPath.moveTo(s * 0.86f, s * 0.40f);
+        mPath.lineTo(s * 0.86f, s * 0.56f);
+        mPath.lineTo(s * 0.70f, s * 0.56f);
+        canvas.drawPath(mPath, mStrokePaint);
+
+        mFillPaint.setColor(mStrokeColor);
+        canvas.drawCircle(s * 0.50f, s * 0.48f, Math.max(1.4f, s * 0.075f), mFillPaint);
     }
 
     private void drawGearIcon(Canvas canvas, float s) {

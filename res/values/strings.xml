@@ -175,6 +175,8 @@
     <string name="hud_connect_connected">已连接</string>
     <string name="hud_mode_standby">待命</string>
     <string name="hud_video_stats_initial">LIVE · -- FPS</string>
+    <string name="hud_yaw_locked">YAW锁</string>
+    <string name="hud_yaw_enabled">YAW开</string>
     <string name="hud_orientation_portrait">竖屏</string>
     <string name="hud_orientation_landscape">横屏</string>
     <string name="hud_stick_left_default">升降 / 转向</string>
@@ -196,6 +198,8 @@
     <string name="preferences_pdca_learning_title">优化悬停</string>
     <string name="preferences_pdca_learning_summary_on">已开启优化悬停：悬停并正常落地后将校验更新补偿数据</string>
     <string name="preferences_pdca_learning_summary_off">已关闭优化悬停：使用已有最优悬停补偿数据</string>
+    <string name="preferences_export_app_log_title">导出App运行日志</string>
+    <string name="preferences_export_app_log_summary">导出连接状态、断连报错与每3秒图传帧率日志至下载目录(Download)</string>
     <string name="preferences_reset_web_settings_title">重置所有设置</string>
     <string name="preferences_reset_web_settings_summary">恢复微调、无头模式、YAW锁定、翻转、锁定旋转、自动保存日志与优化悬停默认值</string>
     <string name="preferences_firmware_update_title">固件更新</string>

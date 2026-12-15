@@ -56,6 +56,7 @@ public final class DroneWebClient {
     private final Object mWsWriteLock = new Object();
     private volatile Thread mWorkerThread;
     private volatile long mLastWsTelemetryAtMs;
+    private volatile long mLastWsErrorLogAtMs;
 
     public DroneWebClient(Context context, Listener listener) {
         this(context, DEFAULT_HOST, DEFAULT_PORT, listener);
@@ -326,6 +327,7 @@ public final class DroneWebClient {
                     mWsOut = rawOut;
                 }
                 mWsOpen = true;
+                TinyDroneLog.write("WS_CTRL", "Connected /ws/control");
                 if (mListener != null) mListener.onWsStateChanged(true);
 
                 // Sync VQ v3 video config & initial PH ping on WS open
@@ -393,6 +395,13 @@ public final class DroneWebClient {
                     }
                 }
             } catch (IOException e) {
+                if (mDesiredConnected) {
+                    long nowErr = System.currentTimeMillis();
+                    if (nowErr - mLastWsErrorLogAtMs > 3000L) {
+                        mLastWsErrorLogAtMs = nowErr;
+                        TinyDroneLog.write("WS_ERR", "/ws/control IOException: " + e.getMessage());
+                    }
+                }
                 if (mDesiredConnected && !mUdpLinkActive) {
                     PosHoldTelemetry fallback = fetchTelemetryHttpBlocking(600);
                     if (fallback != null && mListener != null) {

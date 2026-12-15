@@ -114,6 +114,7 @@ public final class UdpVideoReceiver extends Thread {
                     if (mVideoExpected && now - mVideoExpectedSince > 3000 &&
                             now - lastCompleteFrameAt > 3000 && now - lastProblemReportAt > 1000) {
                         lastProblemReportAt = now;
+                        TinyDroneLog.write("VIDEO_WARN", "UDP 5000 video stalled >3s (reconnecting)");
                         mListener.onVideoStatus("视频重新连接中…");
                     }
                     continue;
@@ -144,6 +145,7 @@ public final class UdpVideoReceiver extends Thread {
                     long now = System.currentTimeMillis();
                     if (now - lastCompleteFrameAt > 3000 && now - lastProblemReportAt > 1000) {
                         lastProblemReportAt = now;
+                        TinyDroneLog.write("VIDEO_WARN", "UDP 5000 invalid packet header >3s (reconnecting)");
                         mListener.onVideoStatus("视频重新连接中…");
                     }
                     continue;
@@ -191,7 +193,7 @@ public final class UdpVideoReceiver extends Thread {
             }
         } catch (IOException e) {
             if (!isInterrupted()) {
-                Log.w(TAG, "Video receive failed", e);
+                TinyDroneLog.write("VIDEO_ERR", "UDP 5000 video receive IOException", e);
                 mListener.onVideoStatus("视频接收异常");
             }
         } finally {

@@ -113,6 +113,10 @@ public class MainActivity extends EspActivity {
     private BatteryMeterView mBatteryMeter;
     private TextView mTextView_battery;
 
+    private LinearLayout mYawQuickBtn;
+    private HudIconView mYawQuickIcon;
+    private TextView mYawQuickLabel;
+
     private LinearLayout mOrientationQuickBtn;
     private HudIconView mOrientationQuickIcon;
     private TextView mOrientationQuickLabel;
@@ -259,6 +263,8 @@ public class MainActivity extends EspActivity {
     private boolean mResumeUdpAfterPreferences = false;
     private long mVideoFpsWindowStartMs = 0L;
     private boolean mVideoStatsRunning = false;
+    private int mVideoLogTickMod = 0;
+    private volatile float mLastKnownBatteryV = -1.0f;
 
     private final Runnable mVideoStatsTickRunnable = new Runnable() {
         @Override
@@ -297,6 +303,16 @@ public class MainActivity extends EspActivity {
                     }
                     if (mFlightDataView != null) {
                         mFlightDataView.updateVideoFps(fps);
+                    }
+                    mVideoLogTickMod++;
+                    if (mUdpConnected && mVideoLogTickMod >= 3) {
+                        mVideoLogTickMod = 0;
+                        int w = (mVideoView != null) ? mVideoView.getLastFrameWidth() : 0;
+                        int h = (mVideoView != null) ? mVideoView.getLastFrameHeight() : 0;
+                        TinyDroneLog.write("VIDEO_DIAG", String.format(Locale.US,
+                                "disp=%.1ffps rx=%.1ffps res=%dx%d mode=%d phase=%d bat=%.2fV yaw=%s",
+                                fps, rxFps, w, h, mCurrentFlightMode, mPosHoldPhase,
+                                mLastKnownBatteryV, isYawCurrentlyLocked() ? "LOCK" : "ON"));
                     }
                 }
             }
@@ -475,6 +491,17 @@ public class MainActivity extends EspActivity {
         mBatteryMeter = (BatteryMeterView) findViewById(R.id.battery_meter);
         mTextView_battery = (TextView) findViewById(R.id.battery_text);
         mTextView_linkQuality = (TextView) findViewById(R.id.linkQuality_text);
+
+        mYawQuickBtn = (LinearLayout) findViewById(R.id.yaw_quick_btn);
+        mYawQuickIcon = (HudIconView) findViewById(R.id.yaw_quick_icon);
+        mYawQuickLabel = (TextView) findViewById(R.id.yaw_quick_label);
+        if (mYawQuickIcon != null) {
+            mYawQuickIcon.setIconType(HudIconView.ICON_YAW_ROTATE);
+            mYawQuickIcon.setIconColor(0xD9FFFFFF);
+        }
+        if (mYawQuickBtn != null) {
+            mYawQuickBtn.setOnClickListener(v -> toggleYawQuickFromHud());
+        }
 
         mOrientationQuickBtn = (LinearLayout) findViewById(R.id.orientation_quick_btn);
         mOrientationQuickIcon = (HudIconView) findViewById(R.id.orientation_quick_icon);
@@ -842,6 +869,7 @@ public class MainActivity extends EspActivity {
                         flipV ? R.drawable.hud_flip_opt_checked_bg : R.drawable.hud_flip_opt_bg);
             }
             syncOrientationButtonsText();
+            syncYawQuickButtonState();
         } finally {
             mUpdatingSettingsControls = false;
         }
@@ -1751,6 +1779,44 @@ public class MainActivity extends EspActivity {
         mPosHoldStatusBanner.setLayoutParams(lp);
     }
 
+    private boolean isYawCurrentlyLocked() {
+        return !mCarefreeMode && mPreferences != null
+                && mPreferences.getBoolean(PREF_YAW_LOCKED, true);
+    }
+
+    private void toggleYawQuickFromHud() {
+        boolean nextLocked = !isYawCurrentlyLocked();
+        applyFlightModeState(nextLocked ? false : mCarefreeMode, nextLocked);
+        refreshSettingsModalFromPreferences();
+        TinyDroneLog.write("CONTROL", nextLocked ? "YAW locked via HUD" : "YAW enabled via HUD");
+        if (!nextLocked) {
+            boolean assistedNotHover = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode)
+                    && mPosHoldPhase != PosHoldTelemetry.PHASE_HOVER;
+            setStatusBannerText(assistedNotHover
+                    ? "已使能 YAW（悬停后摇杆左右可转向）"
+                    : "已使能 YAW 转向");
+        } else {
+            setStatusBannerText("已锁定 YAW 转向");
+        }
+    }
+
+    private void syncYawQuickButtonState() {
+        boolean yawEnabled = !isYawCurrentlyLocked();
+        if (mYawQuickBtn != null) {
+            mYawQuickBtn.setBackgroundResource(yawEnabled
+                    ? R.drawable.hud_pill_connected_bg
+                    : R.drawable.hud_pill_bg);
+        }
+        if (mYawQuickIcon != null) {
+            mYawQuickIcon.setIconColor(yawEnabled ? 0xFF5EE6B5 : 0xD9FFFFFF);
+            mYawQuickIcon.setVisibility(isCurrentlyPortrait() ? View.GONE : View.VISIBLE);
+        }
+        if (mYawQuickLabel != null) {
+            mYawQuickLabel.setText(yawEnabled ? R.string.hud_yaw_enabled : R.string.hud_yaw_locked);
+            mYawQuickLabel.setTextColor(yawEnabled ? 0xFF7EF2C4 : 0xF2FFFFFF);
+        }
+    }
+
     private void updateStickAxisLabels() {
         if (mStickLeftLabel == null || mStickRightLabel == null || mPreferences == null) return;
         int mode = 2;
@@ -1779,6 +1845,14 @@ public class MainActivity extends EspActivity {
                 mStickRightLabel.setText("前后 / 左右");
                 break;
         }
+        boolean locked = isYawCurrentlyLocked();
+        boolean yawOnRightStick = (mode == 3 || mode == 4);
+        if (mJoystickViewLeft != null) {
+            mJoystickViewLeft.setHorizontalLocked(!yawOnRightStick && locked);
+        }
+        if (mJoystickViewRight != null) {
+            mJoystickViewRight.setHorizontalLocked(yawOnRightStick && locked);
+        }
     }
 
     private void applyResponsiveLayoutForOrientation() {
@@ -1790,7 +1864,23 @@ public class MainActivity extends EspActivity {
         if (mVideoView != null) {
             mVideoView.setPortraitMode(portrait);
         }
+        if (mConnectLinkIcon != null) {
+            mConnectLinkIcon.setVisibility(portrait ? View.GONE : View.VISIBLE);
+        }
+        if (mConnectPillBtn != null) {
+            int cp = dp(portrait ? 9f : 13f);
+            mConnectPillBtn.setPadding(cp, 0, cp, 0);
+        }
+        if (mBatteryPill != null) {
+            int bp = dp(portrait ? 9f : 12f);
+            mBatteryPill.setPadding(bp, 0, bp, 0);
+        }
+        if (mYawQuickBtn != null) {
+            int yp = dp(portrait ? 8f : 11f);
+            mYawQuickBtn.setPadding(yp, 0, yp, 0);
+        }
         syncOrientationButtonsText();
+        syncYawQuickButtonState();
 
         if (mHudTopBar != null) {
             int basePadH = dp(portrait ? 10f : 14f);
@@ -1945,9 +2035,11 @@ public class MainActivity extends EspActivity {
     private void showFlightDiagnostics() {
         final FlightDiagnostics recorder = flightDiagnostics;
         final File saved = new File(getFilesDir(), "TinyDrone-flight.csv");
+        String diagMsg = (recorder == null ? "通过 Wi-Fi 连接后可录制飞控遥测。" : recorder.result)
+                + "\n\nApp连接与帧率日志路径：\n" + TinyDroneLog.getPath();
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle("飞行诊断")
-                .setMessage(recorder == null ? "通过 Wi-Fi 连接后可录制飞控遥测。" : recorder.result)
+                .setMessage(diagMsg)
                 .setNegativeButton("关闭", null);
         if (recorder != null && recorder.isAlive()) {
             dialog.setPositiveButton("停止录制", (d, which) -> {
@@ -2484,6 +2576,7 @@ public class MainActivity extends EspActivity {
 
     public void setBatteryLevel(final float battery) {
         final boolean hasReading = battery > 0.0f && !Float.isNaN(battery) && !Float.isInfinite(battery);
+        mLastKnownBatteryV = hasReading ? battery : -1.0f;
         final boolean criticalBattery = hasReading && battery < CRITICAL_BATTERY_VOLTAGE;
         final boolean amberBattery = hasReading && battery >= CRITICAL_BATTERY_VOLTAGE
                 && battery < LOW_BATTERY_AMBER_VOLTAGE;
@@ -2536,11 +2629,23 @@ public class MainActivity extends EspActivity {
     }
 
     private void setYawLocked(boolean locked) {
+        int mode = 2;
+        try {
+            if (mPreferences != null) {
+                mode = Integer.parseInt(mPreferences.getString(PreferencesActivity.KEY_PREF_MODE, "2"));
+            }
+        } catch (Exception ignored) {
+        }
+        boolean yawOnRightStick = (mode == 3 || mode == 4);
         if (mJoystickViewLeft != null) {
-            mJoystickViewLeft.setHorizontalLocked(locked);
+            mJoystickViewLeft.setHorizontalLocked(!yawOnRightStick && locked);
+        }
+        if (mJoystickViewRight != null) {
+            mJoystickViewRight.setHorizontalLocked(yawOnRightStick && locked);
         }
         if (mControls != null) mControls.setYawLocked(locked);
         mPreferences.edit().putBoolean(PREF_YAW_LOCKED, locked).apply();
+        syncYawQuickButtonState();
     }
 
     private void setCarefreeMode(boolean enabled) {

@@ -35,6 +35,7 @@ import se.bitcraze.crazyfliecontrol.prefs.SelectConnectionDialogFragment.SelectC
 import se.bitcraze.crazyfliecontrol2.DroneWebClient;
 import se.bitcraze.crazyfliecontrol2.MainActivity;
 import se.bitcraze.crazyfliecontrol2.PosHoldTelemetry;
+import se.bitcraze.crazyfliecontrol2.TinyDroneLog;
 import se.bitcraze.crazyfliecontrol2.UsbLinkAndroid;
 import android.annotation.TargetApi;
 import android.app.ActionBar;
@@ -152,6 +153,7 @@ public class PreferencesActivity extends PreferenceActivity {
     public static final String KEY_PREF_PDCA_LEARNING = "pref_pdca_learning";
     public static final String KEY_PREF_FIRMWARE_VERSION = "pref_firmware_version";
     public static final String KEY_PREF_FIRMWARE_UPDATE = "pref_firmware_update";
+    public static final String KEY_PREF_EXPORT_APP_LOG = "pref_export_app_log";
     public static final String KEY_PREF_RESET_WEB_SETTINGS = "pref_reset_web_settings";
     public static final String KEY_REQUEST_OPEN_FIRMWARE_UPDATE = "request_open_firmware_update";
 
@@ -396,6 +398,17 @@ public class PreferencesActivity extends PreferenceActivity {
                         .setMessage(R.string.origin_project_content)
                         .setPositiveButton(android.R.string.ok, null)
                         .show();
+                return true;
+            }
+            if (KEY_PREF_EXPORT_APP_LOG.equals(preference.getKey())) {
+                String exported = TinyDroneLog.exportToDownloads(getActivity());
+                if (exported != null) {
+                    Toast.makeText(getActivity(),
+                            "App运行日志已导出至 " + exported, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(getActivity(),
+                            "暂无可导出的运行日志", Toast.LENGTH_SHORT).show();
+                }
                 return true;
             }
             if (KEY_PREF_RESET_WEB_SETTINGS.equals(preference.getKey())) {

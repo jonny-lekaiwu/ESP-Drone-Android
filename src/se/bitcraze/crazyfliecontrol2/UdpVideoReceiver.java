@@ -2,9 +2,12 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package se.bitcraze.crazyfliecontrol2;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.Build;
 import android.util.Log;
+
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -29,17 +32,19 @@ public final class UdpVideoReceiver extends Thread {
     private static final int PACKET_SIZE = 1400;
     private static final int HEADER_SIZE = 14;
     private static final int PAYLOAD_SIZE = PACKET_SIZE - HEADER_SIZE;
-    private static final int MAX_FRAME_SIZE = 1024 * 1024;
+    // Tiny-Drone JPEGs are 3.5-14 KB (capped at 65 KB in firmware); 64 KB buffers stay L2-cache-hot.
+    private static final int MAX_FRAME_SIZE = 65536;
     private static final int MAX_PACKETS = (MAX_FRAME_SIZE + PAYLOAD_SIZE - 1) / PAYLOAD_SIZE;
-    private static final int RECEIVE_BUFFER_SIZE = 4 * 1024 * 1024;
+    private static final int RECEIVE_BUFFER_SIZE = 1024 * 1024;
 
     private static final class FrameBuffer {
         final byte[] data = new byte[MAX_FRAME_SIZE];
         int length;
     }
 
+    private final Context mAppContext;
     private final Listener mListener;
-    private static final int FRAME_BUFFER_COUNT = 4;
+    private static final int FRAME_BUFFER_COUNT = 6;
 
     private final BlockingQueue<FrameBuffer> mFreeFrames =
             new ArrayBlockingQueue<>(FRAME_BUFFER_COUNT);
@@ -50,8 +55,9 @@ public final class UdpVideoReceiver extends Thread {
     private volatile boolean mVideoExpected;
     private volatile long mVideoExpectedSince;
 
-    public UdpVideoReceiver(Listener listener) {
+    public UdpVideoReceiver(Context context, Listener listener) {
         super("TinyDrone-video-rx");
+        mAppContext = (context != null) ? context.getApplicationContext() : null;
         mListener = listener;
         for (int i = 0; i < FRAME_BUFFER_COUNT; i++) {
             mFreeFrames.add(new FrameBuffer());
@@ -71,6 +77,11 @@ public final class UdpVideoReceiver extends Thread {
         mVideoExpectedSince = expected ? System.currentTimeMillis() : 0;
         if (!expected) {
             mReceivedFrameCounter.set(0);
+        } else {
+            DatagramSocket sock = mSocket;
+            if (sock != null && !sock.isClosed()) {
+                WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, sock);
+            }
         }
     }
 
@@ -78,7 +89,9 @@ public final class UdpVideoReceiver extends Thread {
         return mReceivedFrameCounter.getAndSet(0);
     }
 
-    @Override public void run() {
+    @Override
+    public void run() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         startDecoder();
         byte[] datagram = new byte[PACKET_SIZE];
         boolean[] received = new boolean[MAX_PACKETS];
@@ -99,6 +112,9 @@ public final class UdpVideoReceiver extends Thread {
                 try {
                     socket.receive(packet);
                 } catch (SocketTimeoutException timeout) {
+                    if (mVideoExpected) {
+                        WifiLinkBooster.bindDatagramSocket(mAppContext, socket);
+                    }
                     long now = System.currentTimeMillis();
                     if (mVideoExpected && now - mVideoExpectedSince > 3000 &&
                             now - lastCompleteFrameAt > 3000 && now - lastProblemReportAt > 1000) {
@@ -204,6 +220,7 @@ public final class UdpVideoReceiver extends Thread {
                     Log.w(TAG, "Large receive buffer unavailable; using system default", e);
                 }
                 candidate.bind(new InetSocketAddress(VIDEO_PORT));
+                WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, candidate);
                 mSocket = candidate;
                 return candidate;
             } catch (SocketException e) {
@@ -221,18 +238,43 @@ public final class UdpVideoReceiver extends Thread {
 
     private void startDecoder() {
         mDecoderThread = new Thread("TinyDrone-video-decode") {
-            @Override public void run() {
+            @Override
+            public void run() {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
                 BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
                 // Full 24-bit ARGB_8888 precision for OpenGL 8x8 deblocking + AMD CAS shader
                 decodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 decodeOptions.inDither = false;
+                decodeOptions.inMutable = true;
+                final boolean usePool = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT);
+
                 while (!isInterrupted()) {
                     FrameBuffer frame = null;
                     try {
                         frame = mDecodeFrames.take();
-                        Bitmap bitmap = BitmapFactory.decodeByteArray(
-                                frame.data, 0, frame.length, decodeOptions);
-                        if (bitmap != null) mListener.onVideoFrame(bitmap);
+                        Bitmap pooled = usePool ? VideoBitmapPool.obtainForInBitmap() : null;
+                        decodeOptions.inBitmap = pooled;
+                        Bitmap bitmap;
+                        try {
+                            bitmap = BitmapFactory.decodeByteArray(
+                                    frame.data, 0, frame.length, decodeOptions);
+                        } catch (IllegalArgumentException mismatch) {
+                            if (pooled != null && !pooled.isRecycled()) {
+                                pooled.recycle();
+                            }
+                            decodeOptions.inBitmap = null;
+                            bitmap = BitmapFactory.decodeByteArray(
+                                    frame.data, 0, frame.length, decodeOptions);
+                        }
+                        decodeOptions.inBitmap = null;
+                        if (bitmap != null) {
+                            if (pooled != null && pooled != bitmap) {
+                                VideoBitmapPool.release(pooled);
+                            }
+                            mListener.onVideoFrame(bitmap);
+                        } else if (pooled != null) {
+                            VideoBitmapPool.release(pooled);
+                        }
                     } catch (InterruptedException e) {
                         interrupt();
                     } finally {

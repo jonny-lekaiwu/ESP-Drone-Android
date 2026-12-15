@@ -172,12 +172,16 @@ public class GlVideoSurfaceView extends GLSurfaceView implements GLSurfaceView.R
         }
         mLastFrameWidth = frame.getWidth();
         mLastFrameHeight = frame.getHeight();
+        Bitmap superseded = null;
         synchronized (mFrameLock) {
-            if (mPendingBitmap != null && mPendingBitmap != frame && !mPendingBitmap.isRecycled()) {
-                mPendingBitmap.recycle();
+            if (mPendingBitmap != null && mPendingBitmap != frame) {
+                superseded = mPendingBitmap;
             }
             mPendingBitmap = frame;
             mClearRequested = false;
+        }
+        if (superseded != null) {
+            VideoBitmapPool.release(superseded);
         }
         requestRender();
     }
@@ -185,12 +189,14 @@ public class GlVideoSurfaceView extends GLSurfaceView implements GLSurfaceView.R
     public void clearVideoStage() {
         mLastFrameWidth = 0;
         mLastFrameHeight = 0;
+        Bitmap dropped = null;
         synchronized (mFrameLock) {
-            if (mPendingBitmap != null && !mPendingBitmap.isRecycled()) {
-                mPendingBitmap.recycle();
-            }
+            dropped = mPendingBitmap;
             mPendingBitmap = null;
             mClearRequested = true;
+        }
+        if (dropped != null) {
+            VideoBitmapPool.release(dropped);
         }
         requestRender();
     }
@@ -319,7 +325,7 @@ public class GlVideoSurfaceView extends GLSurfaceView implements GLSurfaceView.R
                     GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, nextBitmap);
                 }
             }
-            nextBitmap.recycle();
+            VideoBitmapPool.release(nextBitmap);
         }
 
         GLES20.glViewport(0, 0, mSurfaceWidth, mSurfaceHeight);

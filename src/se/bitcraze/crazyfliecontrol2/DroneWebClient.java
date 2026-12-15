@@ -47,6 +47,7 @@ public final class DroneWebClient {
     private volatile boolean mDesiredConnected;
     private volatile boolean mWsOpen;
     private volatile boolean mFastLoggingPoll;
+    private volatile boolean mUdpLinkActive;
     private volatile int mKnownFlightMode;
     private volatile boolean mDesiredWidescreen = true;
     private volatile boolean mDesiredAdaptiveQs = true;
@@ -73,6 +74,10 @@ public final class DroneWebClient {
 
     public void setFastLoggingPoll(boolean fast) {
         this.mFastLoggingPoll = fast;
+    }
+
+    public void setUdpLinkActive(boolean active) {
+        this.mUdpLinkActive = active;
     }
 
     public void setDesiredVideoConfig(boolean widescreen, boolean adaptiveQs) {
@@ -188,25 +193,7 @@ public final class DroneWebClient {
     }
 
     private Network findActiveWifiNetwork() {
-        if (mContext == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-            return null;
-        }
-        try {
-            ConnectivityManager cm = (ConnectivityManager)
-                    mContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return null;
-            Network[] networks = cm.getAllNetworks();
-            if (networks == null) return null;
-            for (Network net : networks) {
-                if (net == null) continue;
-                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    return net;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
+        return WifiLinkBooster.findActiveWifiNetwork(mContext);
     }
 
     private Socket createWifiSocket() throws IOException {
@@ -327,17 +314,29 @@ public final class DroneWebClient {
                 pinger = new Thread(() -> {
                     while (mDesiredConnected && mWsOpen && !Thread.currentThread().isInterrupted()) {
                         long now = System.currentTimeMillis();
-                        boolean bootProbe = (mKnownFlightMode == 0) && (now - connectedAt < 8000L);
-                        if (PosHoldTelemetry.isAssistedMode(mKnownFlightMode) || bootProbe) {
+                        boolean bootProbe = (mKnownFlightMode == 0) && (now - connectedAt < 3500L);
+                        boolean assisted = PosHoldTelemetry.isAssistedMode(mKnownFlightMode);
+                        if (assisted || bootProbe) {
                             sendWsBinaryFrame(phPing);
-                        } else if (now - mLastWsTelemetryAtMs > 1200L) {
+                        } else if (!mUdpLinkActive && now - mLastWsTelemetryAtMs > 1500L) {
                             PosHoldTelemetry httpTelem = fetchTelemetryHttpBlocking(600);
                             if (httpTelem != null && mListener != null) {
                                 mListener.onTelemetry(httpTelem);
                             }
                         }
+                        // Eliminate ESP32-S3 Core-0 httpd preemption & 2.4 GHz TCP contention
+                        // during UDP video streaming: step up to 65 ms ONLY during active takeoff->landing
+                        // CSV auto-logging; idle ground / normal flight uses gentle 250 ms (4 Hz) or 1200 ms.
+                        long sleepMs;
+                        if (mFastLoggingPoll && assisted) {
+                            sleepMs = 65L;
+                        } else if (assisted || bootProbe) {
+                            sleepMs = 250L;
+                        } else {
+                            sleepMs = 1200L;
+                        }
                         try {
-                            Thread.sleep(mFastLoggingPoll ? 55L : 100L);
+                            Thread.sleep(sleepMs);
                         } catch (InterruptedException e) {
                             break;
                         }

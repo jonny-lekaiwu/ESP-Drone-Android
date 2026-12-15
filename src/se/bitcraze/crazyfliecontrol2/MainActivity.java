@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import se.bitcraze.crazyflie.lib.crazyradio.Crazyradio;
 import se.bitcraze.crazyfliecontrol.controller.AbstractController;
@@ -253,6 +254,7 @@ public class MainActivity extends EspActivity {
     private TextView mVideoStatusView;
     private UdpVideoReceiver mVideoReceiver;
     private volatile int mDisplayedFrameCount = 0;
+    private final AtomicBoolean mVideoLiveUiShown = new AtomicBoolean(false);
     private long mVideoFpsWindowStartMs = 0L;
     private boolean mVideoStatsRunning = false;
 
@@ -1510,8 +1512,10 @@ public class MainActivity extends EspActivity {
             if (connected) {
                 mControlReady = true;
                 mLastFullTelemetryAtMs = 0L;
+                mVideoLiveUiShown.set(false);
                 startVideoStatsTicker();
                 if (mDroneWebClient != null) {
+                    mDroneWebClient.setUdpLinkActive(true);
                     mDroneWebClient.setDesiredVideoConfig(isUdpWidescreenEnabled(), isAdaptiveQsEnabled());
                     mDroneWebClient.setKnownFlightMode(mCurrentFlightMode);
                     mDroneWebClient.start();
@@ -1531,6 +1535,7 @@ public class MainActivity extends EspActivity {
                 }
             } else {
                 mControlReady = false;
+                mVideoLiveUiShown.set(false);
                 stopVideoStatsTicker();
                 if (mPosHoldCsvLogger.isAutoLogging() && !mPosHoldCsvLogger.isSavedCurrentSession()
                         && mPosHoldCsvLogger.getRecordedRowCount() > 0) {
@@ -1539,6 +1544,7 @@ public class MainActivity extends EspActivity {
                 mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
                 mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
                 if (mDroneWebClient != null) {
+                    mDroneWebClient.setUdpLinkActive(false);
                     mDroneWebClient.setFastLoggingPoll(false);
                     mDroneWebClient.stop();
                 }
@@ -2158,6 +2164,8 @@ public class MainActivity extends EspActivity {
             mVideoReceiver.shutdown();
             mVideoReceiver = null;
         }
+        WifiLinkBooster.release(this);
+        VideoBitmapPool.clear();
         super.onDestroy();
     }
 
@@ -2520,7 +2528,7 @@ public class MainActivity extends EspActivity {
 
     public synchronized void ensureVideoReceiver() {
         if (mVideoReceiver != null && mVideoReceiver.isAlive()) return;
-        mVideoReceiver = new UdpVideoReceiver(new UdpVideoReceiver.Listener() {
+        mVideoReceiver = new UdpVideoReceiver(getApplicationContext(), new UdpVideoReceiver.Listener() {
             @Override
             public void onVideoFrame(final Bitmap frame) {
                 postLatestVideoFrame(frame);
@@ -2528,6 +2536,7 @@ public class MainActivity extends EspActivity {
 
             @Override
             public void onVideoStatus(final String status) {
+                mVideoLiveUiShown.set(false);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -2550,6 +2559,7 @@ public class MainActivity extends EspActivity {
         ensureVideoReceiver();
         mVideoReceiver.setVideoExpected(expected);
         if (!expected) {
+            mVideoLiveUiShown.set(false);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -2570,21 +2580,25 @@ public class MainActivity extends EspActivity {
         if (mVideoView != null) {
             mVideoView.submitFrame(frame);
         } else if (frame != null && !frame.isRecycled()) {
-            frame.recycle();
+            VideoBitmapPool.release(frame);
             return;
         }
         mDisplayedFrameCount++;
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (mVideoStatusView != null && mVideoStatusView.getVisibility() != View.GONE) {
-                    mVideoStatusView.setVisibility(View.GONE);
+        // Zero UI-thread Runnable churn during steady 35 FPS streaming: only notify UI
+        // thread once when transitioning from waiting/stalled state to live video.
+        if (mVideoLiveUiShown.compareAndSet(false, true)) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (mVideoStatusView != null && mVideoStatusView.getVisibility() != View.GONE) {
+                        mVideoStatusView.setVisibility(View.GONE);
+                    }
+                    if (mLiveDotView != null) {
+                        mLiveDotView.setBackgroundResource(R.drawable.hud_live_dot_active);
+                    }
                 }
-                if (mLiveDotView != null) {
-                    mLiveDotView.setBackgroundResource(R.drawable.hud_live_dot_active);
-                }
-            }
-        });
+            });
+        }
     }
 
     private void startVideoStatsTicker() {

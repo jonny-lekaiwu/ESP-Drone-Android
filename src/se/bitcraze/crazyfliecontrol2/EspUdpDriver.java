@@ -2,13 +2,11 @@ package se.bitcraze.crazyfliecontrol2;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
-
-import androidx.lifecycle.Observer;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -37,9 +35,8 @@ public class EspUdpDriver extends CrtpDriver {
     public static final int VQ_FLAG_ADAPTIVE_QS = 0x01;
     public static final int VQ_FLAG_WIDESCREEN = 0x02;
     public static final int VQ_FLAG_UDP_APP_CLIENT = 0x04;
-    private static final long VQ_KEEPALIVE_INTERVAL_MS = 1000L;
+    private static final long VQ_KEEPALIVE_INTERVAL_MS = 750L;
 
-    private volatile boolean mConnectMark = false;
     private volatile DatagramSocket mSocket;
     private volatile ReceiveThread mReceiveThread;
     private volatile PostThread mPostThread;
@@ -48,8 +45,8 @@ public class EspUdpDriver extends CrtpDriver {
     private volatile byte mVideoConfigFlags;
 
     private final EspActivity mActivity;
+    private final Context mAppContext;
     private final BlockingQueue<CrtpPacket> mInQueue;
-    private final WifiManager mWifiManager;
 
     private final Runnable mVqKeepaliveRunnable = new Runnable() {
         @Override
@@ -67,65 +64,10 @@ public class EspUdpDriver extends CrtpDriver {
         return (byte) flags;
     }
 
-    private Observer<String> mObserver = new Observer<String>() {
-        @Override
-        public void onChanged(String s) {
-            TinyDroneLog.write("UDP", "Network observer fired: " + s);
-            int networkId = mWifiManager.getConnectionInfo().getNetworkId();
-            TinyDroneLog.write("UDP", "Wi-Fi networkId=" + networkId + ", connectMark=" + mConnectMark);
-            if (networkId == -1) {
-                disconnect();
-                notifyConnectionLost("No SoftAP connection");
-            } else {
-                if (mConnectMark) {
-                    mConnectMark = false;
-                    try {
-                        InetAddress deviceAddress = InetAddress.getByName(DEVICE_ADDRESS);
-                        TinyDroneLog.write("UDP", "Resolved drone address; creating socket");
-                        mSocket = new DatagramSocket(null);
-                        mSocket.setReuseAddress(true);
-                        mSocket.bind(new InetSocketAddress(APP_PORT));
-                        TinyDroneLog.write("UDP", "Bound local UDP port " + APP_PORT);
-                        mReceiveThread = new ReceiveThread(mSocket);
-                        mReceiveThread.setPacketQueue(mInQueue);
-                        mReceiveThread.start();
-                        mPostThread = new PostThread(mSocket, deviceAddress);
-                        mPostThread.start();
-
-                        // Immediately announce Android App UDP client (480x272 widescreen + adaptive QS)
-                        // before the first video frame is dispatched on UDP 5000.
-                        refreshVideoFlagsFromPreferences();
-                        enqueueCurrentVideoConfigPacket();
-                        mMainHandler.removeCallbacks(mVqKeepaliveRunnable);
-                        mMainHandler.postDelayed(mVqKeepaliveRunnable, VQ_KEEPALIVE_INTERVAL_MS);
-
-                        notifyConnected();
-                        TinyDroneLog.write("UDP", "Legacy control connection notified; starting RID");
-                        try {
-                            mRidStationSender.start();
-                        } catch (RuntimeException e) {
-                            TinyDroneLog.write("RID", "RID start failed but control remains connected", e);
-                            Log.e(TAG, "RID station sender unavailable", e);
-                            mRidStationSender.stop();
-                        }
-                    } catch (IOException e) {
-                        TinyDroneLog.write("UDP", "Socket connection failed", e);
-                        if (mSocket != null) {
-                            mSocket.close();
-                            mSocket = null;
-                        }
-                        mActivity.removeBroadcastObserver(mObserver);
-                        notifyConnectionFailed("Create socket failed");
-                    }
-                }
-            }
-        }
-    };
-
     public EspUdpDriver(EspActivity activity) {
         TinyDroneLog.write("UDP", "EspUdpDriver constructor entered");
         mActivity = activity;
-        mWifiManager = (WifiManager) activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        mAppContext = activity.getApplicationContext();
         mInQueue = new LinkedBlockingQueue<>();
         mRidStationSender = new RidStationSender(activity, this);
         refreshVideoFlagsFromPreferences();
@@ -169,24 +111,101 @@ public class EspUdpDriver extends CrtpDriver {
             throw new IllegalStateException("Connection already started");
         }
 
-        mConnectMark = true;
         notifyConnectionRequested();
-        mActivity.observeBroadcast(mActivity, mObserver);
+
+        if (!WifiLinkBooster.isWifiReadyForDrone(mAppContext)) {
+            notifyConnectionFailed("请先开启并连接无人机 Wi-Fi");
+            return;
+        }
+
+        // Pin SoftAP TRANSPORT_WIFI + acquire WIFI_MODE_FULL_LOW_LATENCY lock.
+        // Only trigger connectionLost when the actual Wi-Fi transport disappears,
+        // NEVER on Android's spurious getConnectionInfo().getNetworkId() == -1 broadcasts!
+        WifiLinkBooster.acquireForSession(mAppContext, new Runnable() {
+            @Override
+            public void run() {
+                if (!isConnected()) return;
+                TinyDroneLog.write("UDP", "Drone Wi-Fi transport lost; closing UDP session");
+                disconnect();
+                notifyConnectionLost("无人机 Wi-Fi 已断开");
+            }
+        });
+
+        try {
+            InetAddress deviceAddress = InetAddress.getByName(DEVICE_ADDRESS);
+            DatagramSocket sock = new DatagramSocket(null);
+            sock.setReuseAddress(true);
+            try {
+                sock.setTrafficClass(0x10); // IPTOS_LOWDELAY
+            } catch (Throwable ignored) {
+            }
+            sock.bind(new InetSocketAddress(APP_PORT));
+            WifiLinkBooster.registerAndBindDatagramSocket(mAppContext, sock);
+            mSocket = sock;
+            TinyDroneLog.write("UDP", "Bound local UDP port " + APP_PORT + " to drone Wi-Fi");
+
+            mReceiveThread = new ReceiveThread(sock);
+            mReceiveThread.setPacketQueue(mInQueue);
+            mReceiveThread.start();
+
+            mPostThread = new PostThread(mAppContext, sock, deviceAddress);
+            mPostThread.start();
+
+            // Announce Android App UDP client (480x272 widescreen + adaptive QS) immediately
+            // with triple fast startup announcement so packet loss cannot delay 480x272 promotion.
+            refreshVideoFlagsFromPreferences();
+            enqueueCurrentVideoConfigPacket();
+            mMainHandler.postDelayed(this::enqueueCurrentVideoConfigPacket, 35L);
+            mMainHandler.postDelayed(this::enqueueCurrentVideoConfigPacket, 140L);
+            mMainHandler.removeCallbacks(mVqKeepaliveRunnable);
+            mMainHandler.postDelayed(mVqKeepaliveRunnable, VQ_KEEPALIVE_INTERVAL_MS);
+
+            // Post notifyConnected() on Main Looper so Crazyflie.connect() finishes starting
+            // IncomingPacketHandler & ResendQueueHandler before setupFinished() fires.
+            mMainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isConnected()) return;
+                    notifyConnected();
+                    TinyDroneLog.write("UDP", "UDP control connected; starting RID");
+                    try {
+                        mRidStationSender.start();
+                    } catch (RuntimeException e) {
+                        TinyDroneLog.write("RID", "RID start failed", e);
+                        Log.e(TAG, "RID station sender unavailable", e);
+                        mRidStationSender.stop();
+                    }
+                }
+            });
+        } catch (IOException e) {
+            TinyDroneLog.write("UDP", "Socket connection failed", e);
+            if (mSocket != null) {
+                mSocket.close();
+                mSocket = null;
+            }
+            WifiLinkBooster.release(mAppContext);
+            notifyConnectionFailed("创建 UDP 控制连接失败");
+        }
     }
 
     @Override
     public void disconnect() {
         mMainHandler.removeCallbacksAndMessages(null);
-        mActivity.removeBroadcastObserver(mObserver);
         mRidStationSender.stop();
-        if (mSocket != null) {
-            mSocket.close();
-            mSocket = null;
-            mReceiveThread.interrupt();
-            mReceiveThread.setPacketQueue(null);
-            mReceiveThread = null;
-            mPostThread.interrupt();
-            mPostThread = null;
+        WifiLinkBooster.release(mAppContext);
+        DatagramSocket sock = mSocket;
+        mSocket = null;
+        if (sock != null) {
+            sock.close();
+            if (mReceiveThread != null) {
+                mReceiveThread.interrupt();
+                mReceiveThread.setPacketQueue(null);
+                mReceiveThread = null;
+            }
+            if (mPostThread != null) {
+                mPostThread.interrupt();
+                mPostThread = null;
+            }
             notifyDisconnected();
         }
     }
@@ -195,16 +214,17 @@ public class EspUdpDriver extends CrtpDriver {
 
     @Override
     public boolean isConnected() {
-        return mSocket != null && !mSocket.isClosed();
+        DatagramSocket sock = mSocket;
+        return sock != null && !sock.isClosed();
     }
 
     @Override
     public void sendPacket(CrtpPacket packet) {
-        if (mSocket == null || mPostThread == null) {
+        PostThread post = mPostThread;
+        if (mSocket == null || post == null) {
             return;
         }
-
-        mPostThread.sendPacket(packet);
+        post.sendPacket(packet);
     }
 
     @Override
@@ -218,17 +238,25 @@ public class EspUdpDriver extends CrtpDriver {
     }
 
     private static class PostThread extends Thread {
-        private BlockingQueue<CrtpPacket> mmQueue = new LinkedBlockingQueue<>();
-        private DatagramSocket mmSocket;
-        private InetAddress mmDevAddress;
+        private final BlockingQueue<CrtpPacket> mmQueue = new LinkedBlockingQueue<>();
+        private final Context mmContext;
+        private final DatagramSocket mmSocket;
+        private final InetAddress mmDevAddress;
+        private long mmLastErrorLogAtMs = 0L;
 
-        PostThread(DatagramSocket socket, InetAddress devAddress) {
+        PostThread(Context appContext, DatagramSocket socket, InetAddress devAddress) {
+            super("TinyDrone-udp-tx");
+            mmContext = appContext;
             mmSocket = socket;
             mmDevAddress = devAddress;
         }
 
         void sendPacket(CrtpPacket packet) {
-            mmQueue.add(packet);
+            // Cap backlog during brief radio hiccups so stale setpoints never queue behind fresh ones
+            if (mmQueue.size() > 24) {
+                mmQueue.poll();
+            }
+            mmQueue.offer(packet);
         }
 
         @Override
@@ -244,14 +272,28 @@ public class EspUdpDriver extends CrtpDriver {
                         checksum += (b & 0xff);
                     }
                     buf[buf.length - 1] = (byte) checksum;
-                    DatagramPacket udpPacket = new DatagramPacket(buf, buf.length, mmDevAddress, DEVICE_PORT);
+                    DatagramPacket udpPacket =
+                            new DatagramPacket(buf, buf.length, mmDevAddress, DEVICE_PORT);
                     mmSocket.send(udpPacket);
-                } catch (IOException e) {
-                    Log.w(TAG, "sendPacket: IOException: " + e.getMessage());
-                    mmSocket.close();
-                    break;
                 } catch (InterruptedException e) {
                     break;
+                } catch (IOException e) {
+                    if (mmSocket.isClosed() || isInterrupted()) {
+                        break;
+                    }
+                    // NEVER close mmSocket and kill flight control on a transient ENETUNREACH /
+                    // ENOBUFS during Android 4G/5G route handoff: re-bind to Wi-Fi and continue!
+                    WifiLinkBooster.bindDatagramSocket(mmContext, mmSocket);
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - mmLastErrorLogAtMs > 1500L) {
+                        mmLastErrorLogAtMs = now;
+                        Log.w(TAG, "Transient UDP send IOException (re-bound to Wi-Fi): " + e.getMessage());
+                    }
+                    try {
+                        Thread.sleep(6L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
                 } catch (RuntimeException e) {
                     TinyDroneLog.write("UDP", "Discarding packet that failed to serialize", e);
                 }
@@ -262,10 +304,11 @@ public class EspUdpDriver extends CrtpDriver {
     }
 
     private class ReceiveThread extends Thread {
-        private DatagramSocket mmSocket;
-        private BlockingQueue<CrtpPacket> mmQueue;
+        private final DatagramSocket mmSocket;
+        private volatile BlockingQueue<CrtpPacket> mmQueue;
 
         ReceiveThread(DatagramSocket socket) {
+            super("TinyDrone-udp-rx");
             mmSocket = socket;
         }
 
@@ -289,45 +332,52 @@ public class EspUdpDriver extends CrtpDriver {
                     for (byte b : data) {
                         checksum += (b & 0xff);
                     }
-                    if (raw[udpPacket.getLength() - 1] != (byte) checksum) {
+                    if (raw[udpPacket.getOffset() + udpPacket.getLength() - 1] != (byte) checksum) {
                         Log.w(TAG, "Receive Invalid packet");
                         continue;
                     }
-                    // Controller telemetry format: port 8/channel 1, id 0,
-                    // then a little-endian IEEE-754 battery voltage.
-                    int header = data[0] & 0xff;
-                    if (((header >> 4) & 0x0f) == 8 && (header & 0x03) == 1 &&
-                            data.length >= 6 && data[1] == 0) {
-                        float voltage = ByteBuffer.wrap(data, 2, 4)
-                                .order(ByteOrder.LITTLE_ENDIAN).getFloat();
-                        if (voltage >= 0.0f && voltage <= 10.0f && mActivity instanceof MainActivity) {
-                            ((MainActivity) mActivity).setBatteryLevel(voltage);
-                        }
-                        if (data.length >= 13 && mActivity instanceof MainActivity) {
-                            float relativeHeight = ByteBuffer.wrap(data, 6, 4)
-                                    .order(ByteOrder.LITTLE_ENDIAN).getFloat();
-                            ((MainActivity) mActivity).setFlightTelemetry(
-                                    relativeHeight, data[10] & 0xff, data[12] & 0xff);
-                            FlightDiagnostics recorder = diagnostics;
-                            if (recorder != null) recorder.receiveFlightMode(data);
-                        }
-                    }
                     FlightDiagnostics recorder = diagnostics;
-                    if (recorder != null && (data[0] & 0xf0) == 0x50) {
-                        recorder.receive(data);
+                    if (recorder != null) recorder.onPacket(data);
+                    if (data.length == 11 && (data[0] & 0xff) == 0xf3 && (data[1] & 0xff) == 0x05) {
+                        ByteBuffer telemetry = ByteBuffer.wrap(data, 2, 9).order(ByteOrder.LITTLE_ENDIAN);
+                        float battery = telemetry.getFloat();
+                        short heightMm = telemetry.getShort();
+                        int flightMode = telemetry.get() & 0xff;
+                        int ridOperationState = telemetry.get() & 0xff;
+                        int altitudeHoldState = telemetry.get() & 0xff;
+                        float relativeHeight = heightMm == Short.MIN_VALUE ? Float.NaN : heightMm / 1000.0f;
+                        if (mActivity instanceof MainActivity) {
+                            MainActivity mainActivity = (MainActivity) mActivity;
+                            mainActivity.setBatteryLevel(battery);
+                            mainActivity.setFlightTelemetry(relativeHeight, flightMode, ridOperationState);
+                            boolean assistedMode = flightMode == 0x01 || flightMode == 0x02;
+                            mainActivity.configureAltitudeHoldControl(assistedMode);
+                            mainActivity.setAltitudeHoldState(assistedMode ? altitudeHoldState : -1);
+                            if (flightMode == 0x01 && altitudeHoldState == 0x00) {
+                                mainActivity.lockAltitudeHoldAfterLanding();
+                            }
+                        }
                         continue;
                     }
-                    CrtpPacket packet = new CrtpPacket(data);
-                    if (mmQueue != null) {
-                        mmQueue.add(packet);
+                    if (data.length >= 6 && data[0] == (byte) 0xff && data[1] == 0x01) {
+                        float battery = ByteBuffer.wrap(data, 2, 4).order(ByteOrder.LITTLE_ENDIAN).getFloat();
+                        if (mActivity instanceof MainActivity) {
+                            ((MainActivity) mActivity).setBatteryLevel(battery);
+                        }
+                        continue;
+                    }
+                    BlockingQueue<CrtpPacket> q = mmQueue;
+                    if (q != null) {
+                        CrtpPacket packet = new CrtpPacket(data);
+                        q.add(packet);
                     }
                 } catch (IOException e) {
+                    if (mmSocket.isClosed() || isInterrupted()) {
+                        break;
+                    }
                     Log.w(TAG, "receivePacket: IOException: " + e.getMessage());
-                    mmSocket.close();
-                    break;
                 }
             }
-
             Log.d(TAG, "run: ReceiveThread End");
         }
     }

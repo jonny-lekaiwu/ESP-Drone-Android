@@ -279,12 +279,8 @@ public final class PosHoldTelemetry {
     public String formatAltitudeBadge(int resolvedAltSensorCfg, int currentThrottleCmd) {
         boolean isPosHold = (flightMode == FLIGHT_MODE_POSHOLD);
         boolean isAltHold = (flightMode == FLIGHT_MODE_ALTHOLD);
-        if (flightMode == FLIGHT_MODE_STABILIZE) {
-            String rStr = Float.isNaN(roll) ? "--" : String.format(Locale.US, "%.1f", roll);
-            String pStr = Float.isNaN(pitch) ? "--" : String.format(Locale.US, "%.1f", pitch);
-            return String.format(Locale.US,
-                    "模式:自稳手动 | 姿态R/P:%s°/%s° | M:%d/%d/%d/%d%s",
-                    rStr, pStr, m1, m2, m3, m4, recSuffix);
+        if (!isPosHold && !isAltHold) {
+            return "";
         }
         int effCfg = (resolvedAltSensorCfg >= 1 && resolvedAltSensorCfg <= 3)
                 ? resolvedAltSensorCfg : altSensorCfg;

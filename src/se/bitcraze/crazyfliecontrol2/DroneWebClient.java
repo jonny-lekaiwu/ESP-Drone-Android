@@ -404,7 +404,7 @@ public final class DroneWebClient {
                         // CSV auto-logging; idle ground / normal flight uses gentle 200..250 ms or 1000 ms.
                         long sleepMs;
                         if (mFastLoggingPoll && assisted) {
-                            sleepMs = 80L;
+                            sleepMs = 65L;
                         } else if (manualCheckActive) {
                             sleepMs = 200L;
                         } else if (assisted || bootProbe) {

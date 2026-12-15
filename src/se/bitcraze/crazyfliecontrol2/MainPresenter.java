@@ -233,8 +233,7 @@ public class MainPresenter {
     }
 
     /**
-     * Start thread to periodically send commands containing the user input
-     * (30 Hz on Tiny-Drone Wi-Fi UDP to match Web UI / avoid Core-0 contention; 50 Hz on Radio/BLE).
+     * Start thread to periodically send commands containing the user input (50 Hz)
      */
     private void startSendJoystickDataThread() {
         if (mSendJoystickDataThread != null) {
@@ -279,7 +278,7 @@ public class MainPresenter {
                         }
                     }
                     try {
-                        Thread.sleep(udpTinyDrone ? 33L : 20L);
+                        Thread.sleep(20);
                     } catch (InterruptedException e) {
                         Log.d(LOG_TAG, "SendJoystickDataThread was interrupted.");
                         break;

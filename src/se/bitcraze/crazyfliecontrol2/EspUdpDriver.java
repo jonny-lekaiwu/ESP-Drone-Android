@@ -35,7 +35,7 @@ public class EspUdpDriver extends CrtpDriver {
     public static final int VQ_FLAG_ADAPTIVE_QS = 0x01;
     public static final int VQ_FLAG_WIDESCREEN = 0x02;
     public static final int VQ_FLAG_UDP_APP_CLIENT = 0x04;
-    private static final long VQ_KEEPALIVE_INTERVAL_MS = 2000L;
+    private static final long VQ_KEEPALIVE_INTERVAL_MS = 750L;
 
     private volatile DatagramSocket mSocket;
     private volatile ReceiveThread mReceiveThread;

@@ -132,7 +132,7 @@
                 android:title="@string/preferences_minThrust_title" />
 
             <CheckBoxPreference
-                android:defaultValue="true"
+                android:defaultValue="false"
                 android:key="pref_xmode"
                 android:summary="@string/preferences_xmode_summary"
                 android:title="@string/preferences_xmode_title" />

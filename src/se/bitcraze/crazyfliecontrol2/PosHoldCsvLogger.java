@@ -23,7 +23,7 @@ import java.util.TimeZone;
 
 /**
  * Automatic 47-column flight CSV logger synchronized 1-to-1 with web_remote.html
- * (tiny-drone-YYYYMMDD-HHMMSS.csv saved directly to Android Downloads).
+ * (tiny-drone-app-YYYYMMDD-HHMMSS.csv saved directly to Android Downloads).
  */
 public final class PosHoldCsvLogger {
 
@@ -88,7 +88,7 @@ public final class PosHoldCsvLogger {
             finishAndSave(context, lastTelemetry, "auto_save_prev_session",
                     stickThr, stickRoll, stickPitch, stickYaw);
         }
-        mSessionFilename = "tiny-drone-" + formatTimestampForFile() + ".csv";
+        mSessionFilename = "tiny-drone-app-" + formatTimestampForFile() + ".csv";
         mRows.clear();
         mRows.add(PH_CSV_HEADER);
         mAutoLogging = true;
@@ -159,7 +159,7 @@ public final class PosHoldCsvLogger {
         mSavedCurrentSession = true;
         mAutoLogging = false;
         String name = (mSessionFilename == null || mSessionFilename.isEmpty())
-                ? ("tiny-drone-" + formatTimestampForFile() + ".csv")
+                ? ("tiny-drone-app-" + formatTimestampForFile() + ".csv")
                 : mSessionFilename;
         StringBuilder sb = new StringBuilder(mRows.size() * 180);
         sb.append('\uFEFF');

@@ -52,6 +52,7 @@ public final class DroneWebClient {
     private volatile int mKnownFlightMode;
     private volatile boolean mDesiredWidescreen = true;
     private volatile boolean mDesiredAdaptiveQs = true;
+    private volatile boolean mDesiredPdcaLearning = false;
     private volatile Socket mWsSocket;
     private volatile OutputStream mWsOut;
     private final Object mWsWriteLock = new Object();
@@ -86,6 +87,17 @@ public final class DroneWebClient {
     public void setDesiredVideoConfig(boolean widescreen, boolean adaptiveQs) {
         this.mDesiredWidescreen = widescreen;
         this.mDesiredAdaptiveQs = adaptiveQs;
+    }
+
+    public void setDesiredPdcaLearning(boolean enabled) {
+        this.mDesiredPdcaLearning = enabled;
+    }
+
+    private static byte[] buildPdcaPayload(boolean enabled) {
+        byte cmd = (byte) (enabled
+                ? PosHoldTelemetry.CMD_PDCA_LEARN_ON
+                : PosHoldTelemetry.CMD_PDCA_LEARN_OFF);
+        return new byte[]{0x50, 0x48, 0x01, cmd};
     }
 
     public boolean isWsOpen() {
@@ -362,8 +374,13 @@ public final class DroneWebClient {
                 TinyDroneLog.write("WS_CTRL", "Connected /ws/control");
                 if (mListener != null) mListener.onWsStateChanged(true);
 
-                // Sync VQ v3 video config & initial PH ping on WS open
+                // Sync VQ v3 video config, PDCA learning state (matching web_remote.html), & initial PH ping
                 sendWsBinaryFrame(buildVqV3Payload(mDesiredWidescreen, mDesiredAdaptiveQs));
+                boolean pdcaSyncedOnSession = false;
+                if (mKnownFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) {
+                    sendWsBinaryFrame(buildPdcaPayload(mDesiredPdcaLearning));
+                    pdcaSyncedOnSession = true;
+                }
                 sendWsBinaryFrame(phPing);
                 final long connectedAt = System.currentTimeMillis();
                 pinger = new Thread(() -> {
@@ -387,7 +404,7 @@ public final class DroneWebClient {
                         // CSV auto-logging; idle ground / normal flight uses gentle 200..250 ms or 1000 ms.
                         long sleepMs;
                         if (mFastLoggingPoll && assisted) {
-                            sleepMs = 65L;
+                            sleepMs = 80L;
                         } else if (manualCheckActive) {
                             sleepMs = 200L;
                         } else if (assisted || bootProbe) {
@@ -421,6 +438,11 @@ public final class DroneWebClient {
                             if (telem != null) {
                                 mLastWsTelemetryAtMs = System.currentTimeMillis();
                                 mKnownFlightMode = telem.flightMode;
+                                if (!pdcaSyncedOnSession
+                                        && telem.flightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) {
+                                    sendWsBinaryFrame(buildPdcaPayload(mDesiredPdcaLearning));
+                                    pdcaSyncedOnSession = true;
+                                }
                                 int curIdleMs = (telem.posholdPhase == PosHoldTelemetry.PHASE_GROUND)
                                         ? telem.armedIdleMs : 0;
                                 if (curIdleMs > 0) {

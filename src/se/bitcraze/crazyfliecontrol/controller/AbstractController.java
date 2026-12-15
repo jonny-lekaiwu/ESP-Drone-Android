@@ -113,23 +113,28 @@ public abstract class AbstractController implements IController {
 
     public int getAssistedThrustAbsolute() {
         return PosHoldTelemetry.computeAssistedThrust(
-                getRawThrustAxisInput(), mControls.getDeadzone());
+                getRawThrustAxisInput(), PosHoldTelemetry.ALT_HOLD_DEFAULT_DEADZONE);
     }
 
     public float getRawStickRollDeg() {
         float roll = (mControls.getMode() == 1 || mControls.getMode() == 2)
                 ? mControls.getRightAnalog_X() : mControls.getLeftAnalog_X();
-        float factor = PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())
-                ? 15.0f : mControls.getRollPitchFactor();
-        return roll * mControls.getDeadzone(roll) * factor;
+        if (PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())) {
+            // 100% identical to web_remote.html (state.roll = normalizedX * 15):
+            // zero client step deadzone; firmware applies smooth continuous 0.08 deadzone in PosHold.
+            return Math.max(-15.0f, Math.min(15.0f, roll * 15.0f));
+        }
+        return roll * mControls.getDeadzone(roll) * mControls.getRollPitchFactor();
     }
 
     public float getRawStickPitchDeg() {
         float pitch = (mControls.getMode() == 1 || mControls.getMode() == 3)
                 ? mControls.getLeftAnalog_Y() : mControls.getRightAnalog_Y();
-        float factor = PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())
-                ? 15.0f : mControls.getRollPitchFactor();
-        return pitch * mControls.getDeadzone(pitch) * factor;
+        if (PosHoldTelemetry.isAssistedMode(mControls.getRuntimeFlightMode())) {
+            // 100% identical to web_remote.html: smooth linear 0..15 deg without 10% step lurch.
+            return Math.max(-15.0f, Math.min(15.0f, pitch * 15.0f));
+        }
+        return pitch * mControls.getDeadzone(pitch) * mControls.getRollPitchFactor();
     }
 
     public float getRoll() {

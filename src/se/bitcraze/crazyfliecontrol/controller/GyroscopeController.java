@@ -145,31 +145,55 @@ public class GyroscopeController extends TouchController {
         updateFlightData();
     }
 
+    private static float applySmoothRescaledDeadzone(float norm, float dz) {
+        float safeDz = (dz >= 0.0f && dz < 0.85f) ? dz : 0.08f;
+        float abs = Math.abs(norm);
+        if (abs <= safeDz) return 0.0f;
+        float scaled = Math.min(1.0f, (abs - safeDz) / (1.0f - safeDz));
+        return Math.copySign(scaled, norm);
+    }
+
     @Override
-    public float getRoll() {
+    public float getRawStickRollDeg() {
         float normRoll = Math.min(1.0f, Math.max(-1.0f, mSensorRoll));
         int mode = mControls.getRuntimeFlightMode();
-        float factor = PosHoldTelemetry.isAssistedMode(mode) ? 15.0f : mControls.getRollPitchFactor();
-        float stickDeg = normRoll * mControls.getDeadzone(normRoll) * factor;
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return applySmoothRescaledDeadzone(normRoll, 0.06f) * 15.0f;
+        }
+        return normRoll * mControls.getDeadzone(normRoll) * mControls.getRollPitchFactor();
+    }
+
+    @Override
+    public float getRawStickPitchDeg() {
+        float normPitch = Math.min(1.0f, Math.max(-1.0f, mSensorPitch));
+        int mode = mControls.getRuntimeFlightMode();
+        if (PosHoldTelemetry.isAssistedMode(mode)) {
+            return applySmoothRescaledDeadzone(normPitch, 0.06f) * 15.0f;
+        }
+        return normPitch * mControls.getDeadzone(normPitch) * mControls.getRollPitchFactor();
+    }
+
+    @Override
+    public float getRoll() {
+        int mode = mControls.getRuntimeFlightMode();
+        float stickDeg = getRawStickRollDeg();
         if (PosHoldTelemetry.isAssistedMode(mode)) {
             return PosHoldTelemetry.clampAssistedAngleDeg(
                     stickDeg, mControls.getRollTrim(), mode, mControls.getRuntimePosHoldPhase());
         }
-        float maxAngle = Math.max(15.0f, factor);
+        float maxAngle = Math.max(15.0f, mControls.getRollPitchFactor());
         return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectiveRollTrimDeg()));
     }
 
     @Override
     public float getPitch() {
-        float normPitch = Math.min(1.0f, Math.max(-1.0f, mSensorPitch));
         int mode = mControls.getRuntimeFlightMode();
-        float factor = PosHoldTelemetry.isAssistedMode(mode) ? 15.0f : mControls.getRollPitchFactor();
-        float stickDeg = normPitch * mControls.getDeadzone(normPitch) * factor;
+        float stickDeg = getRawStickPitchDeg();
         if (PosHoldTelemetry.isAssistedMode(mode)) {
             return PosHoldTelemetry.clampAssistedAngleDeg(
                     stickDeg, mControls.getPitchTrim(), mode, mControls.getRuntimePosHoldPhase());
         }
-        float maxAngle = Math.max(15.0f, factor);
+        float maxAngle = Math.max(15.0f, mControls.getRollPitchFactor());
         return Math.max(-maxAngle, Math.min(maxAngle, stickDeg + mControls.getEffectivePitchTrimDeg()));
     }
 

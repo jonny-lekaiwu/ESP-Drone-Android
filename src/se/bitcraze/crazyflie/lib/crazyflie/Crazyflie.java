@@ -127,7 +127,7 @@ public class Crazyflie {
             mIncomingPacketHandlerThread.start();
         }
 
-        if (mResendQueueHandlerThread == null) {
+        if (mResendQueueHandlerThread == null && (mDriver instanceof RadioDriver)) {
             ResendQueueHandler rqh = new ResendQueueHandler();
             mResendQueueHandlerThread = new Thread(rqh);
             mResendQueueHandlerThread.start();
@@ -289,34 +289,26 @@ public class Crazyflie {
         }
         mLogger.info("We are connected [{}], requesting connection setup...", connection);
 
-        mParam = new Param(this);
-        //must be defined first to be usable in Log TocFetchFinishedListener
-        final TocFetchFinishedListener paramTocFetchFinishedListener = new TocFetchFinishedListener(CrtpPort.PARAMETERS) {
-            public void tocFetchFinished() {
-                //_param_toc_updated_cb(self):
-                mLogger.info("Param TOC finished updating.");
-                //mParam.requestUpdateOfAllParams();
-                //TODO: should be set only after log, param, mems are all updated
-                mState = State.SETUP_FINISHED;
-                //TODO: fix hacky-di-hack
-                mDriver.notifySetupFinished();
-            }
-        };
-
-        mLogg = new Logg(this);
-        TocFetchFinishedListener loggTocFetchFinishedListener = new TocFetchFinishedListener(CrtpPort.LOGGING) {
-            public void tocFetchFinished() {
-                mLogger.info("Logg TOC finished updating.");
-                //after log toc has been fetched, fetch param toc
-                mParam.refreshToc(paramTocFetchFinishedListener, mTocCache);
-            }
-        };
-        //mLog.refreshToc(self._log_toc_updated_cb, self._toc_cache);
         if (mDriver instanceof RadioDriver) {
+            mParam = new Param(this);
+            final TocFetchFinishedListener paramTocFetchFinishedListener = new TocFetchFinishedListener(CrtpPort.PARAMETERS) {
+                public void tocFetchFinished() {
+                    mLogger.info("Param TOC finished updating.");
+                    mState = State.SETUP_FINISHED;
+                    mDriver.notifySetupFinished();
+                }
+            };
+            mLogg = new Logg(this);
+            TocFetchFinishedListener loggTocFetchFinishedListener = new TocFetchFinishedListener(CrtpPort.LOGGING) {
+                public void tocFetchFinished() {
+                    mLogger.info("Logg TOC finished updating.");
+                    mParam.refreshToc(paramTocFetchFinishedListener, mTocCache);
+                }
+            };
             mLogg.refreshToc(loggTocFetchFinishedListener, mTocCache);
         } else {
-            //TODO: shortcut for BLELink
-            mState = State.SETUP_FINISHED; //important, otherwise BLE keeps trying to reconnect
+            // Tiny-Drone UDP & BLE sessions use native lightweight telemetry without CRTP TOC/Log overhead
+            mState = State.SETUP_FINISHED;
             mDriver.notifySetupFinished();
         }
 

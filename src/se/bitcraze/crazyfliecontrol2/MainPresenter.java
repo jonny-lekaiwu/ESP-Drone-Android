@@ -221,7 +221,10 @@ public class MainPresenter {
     public void sendNeutralAssistedSetpointNow() {
         if (mCrazyflie == null || mainActivity == null) return;
         boolean assisted = PosHoldTelemetry.isAssistedMode(mCurrentFlightMode);
-        boolean xmode = mainActivity.getControls() != null && mainActivity.getControls().isXmode();
+        // Tiny-Drone firmware mixer is natively QUAD_FORMATION_X; never apply 45-deg clientXmode!
+        boolean xmode = !isUdpSession()
+                && mainActivity.getControls() != null
+                && mainActivity.getControls().isXmode();
         boolean carefree = (mCurrentFlightMode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
                 && mainActivity.isCarefreeMode();
         char neutralThrust = (char) (assisted ? PosHoldTelemetry.ALT_HOLD_CENTER : 0);
@@ -230,7 +233,8 @@ public class MainPresenter {
     }
 
     /**
-     * Start thread to periodically send commands containing the user input (50 Hz)
+     * Start thread to periodically send commands containing the user input
+     * (30 Hz on Tiny-Drone Wi-Fi UDP to match Web UI / avoid Core-0 contention; 50 Hz on Radio/BLE).
      */
     private void startSendJoystickDataThread() {
         if (mSendJoystickDataThread != null) {
@@ -246,35 +250,43 @@ public class MainPresenter {
                         Log.d(LOG_TAG, "SendJoystickDataThread: controller is null.");
                         break;
                     }
+                    boolean udpTinyDrone = isUdpSession();
                     int mode = mCurrentFlightMode;
                     boolean assisted = PosHoldTelemetry.isAssistedMode(mode);
-                    float roll = controller.getRoll();
-                    float pitch = controller.getPitch();
-                    float yaw = controller.getYaw();
-                    float thrustAbsolute = controller.getThrustAbsolute();
-                    if (assisted && controller instanceof AbstractController) {
-                        thrustAbsolute = ((AbstractController) controller).getAssistedThrustAbsolute();
-                    }
-                    boolean xmode = mainActivity.getControls().isXmode();
-                    boolean carefree = (mode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
-                            && mainActivity.isCarefreeMode();
-                    if (heightHold) {
-                        float targetHeight = controller.getTargetHeight();
-                        sendPacket(new ZDistancePacket(roll, pitch, yaw, targetHeight));
+                    // Never rotate Tiny-Drone sticks by 45 degrees (100% aligned with web_remote.html)
+                    boolean xmode = !udpTinyDrone && mainActivity.getControls().isXmode();
+                    if (udpTinyDrone && !mainActivity.isFlightModeSyncedFromDrone()) {
+                        int safeThr = assisted ? PosHoldTelemetry.ALT_HOLD_CENTER : 0;
+                        sendPacket(new CommanderPacket(0.0f, 0.0f, 0.0f, (char) safeThr,
+                                false, false));
                     } else {
-                        int thrInt = Math.max(0, Math.min(65535, Math.round(thrustAbsolute)));
-                        sendPacket(new CommanderPacket(roll, pitch, yaw, (char) thrInt,
-                                xmode, carefree));
+                        float roll = controller.getRoll();
+                        float pitch = controller.getPitch();
+                        float yaw = controller.getYaw();
+                        float thrustAbsolute = controller.getThrustAbsolute();
+                        if (assisted && controller instanceof AbstractController) {
+                            thrustAbsolute = ((AbstractController) controller).getAssistedThrustAbsolute();
+                        }
+                        boolean carefree = (mode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD)
+                                && mainActivity.isCarefreeMode();
+                        if (heightHold) {
+                            float targetHeight = controller.getTargetHeight();
+                            sendPacket(new ZDistancePacket(roll, pitch, yaw, targetHeight));
+                        } else {
+                            int thrInt = Math.max(0, Math.min(65535, Math.round(thrustAbsolute)));
+                            sendPacket(new CommanderPacket(roll, pitch, yaw, (char) thrInt,
+                                    xmode, carefree));
+                        }
                     }
                     try {
-                        Thread.sleep(20);
+                        Thread.sleep(udpTinyDrone ? 33L : 20L);
                     } catch (InterruptedException e) {
                         Log.d(LOG_TAG, "SendJoystickDataThread was interrupted.");
                         break;
                     }
                 }
             }
-        });
+        }, "TinyDrone-ctrl-tx");
         mSendJoystickDataThread.start();
     }
 

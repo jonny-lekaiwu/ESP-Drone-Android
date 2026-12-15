@@ -80,6 +80,7 @@ public class MainActivity extends EspActivity {
     private static final String PREF_WEB_SYNC_DEFAULTS_V3 = "tinydrone_web_sync_defaults_v3";
     private static final String PREF_WEB_SYNC_DEFAULTS_V4 = "tinydrone_web_sync_defaults_v4";
     private static final String PREF_CAMERA_FLIP_MIGRATED_V2 = "tinydrone_camera_flip_migrated_v2";
+    private static final String PREF_XMODE_UNIFIED_MIGRATED_V1 = "tinydrone_xmode_unified_migrated_v1";
 
     // Synchronized with Web UI battery thresholds (<3.60V amber low, <3.40V critical red)
     private static final float LOW_BATTERY_AMBER_VOLTAGE = 3.60f;
@@ -201,6 +202,7 @@ public class MainActivity extends EspActivity {
     private volatile boolean mUdpConnected;
     private volatile boolean mControlReady;
     private volatile int mCurrentFlightMode = PosHoldTelemetry.FLIGHT_MODE_STABILIZE;
+    private volatile boolean mFlightModeSyncedFromDrone = false;
     private volatile int mCurrentAltSensorCfg = 0;
     private volatile int mPosHoldPhase = PosHoldTelemetry.PHASE_GROUND;
     private volatile int mPosHoldReason = 0;
@@ -470,10 +472,16 @@ public class MainActivity extends EspActivity {
 
             @Override
             public void onWsStateChanged(final boolean connected) {
-                runOnUiThread(() -> syncPosHoldButtons());
+                runOnUiThread(() -> {
+                    if (connected && mCurrentFlightMode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD) {
+                        syncPdcaLearningToDrone();
+                    }
+                    syncPosHoldButtons();
+                });
             }
         });
         mDroneWebClient.setDesiredVideoConfig(isUdpWidescreenEnabled(), isAdaptiveQsEnabled());
+        mDroneWebClient.setDesiredPdcaLearning(isPdcaLearningEnabled());
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(this.getPackageName() + ".USB_PERMISSION");
@@ -1025,6 +1033,11 @@ public class MainActivity extends EspActivity {
             ed.putBoolean(PREF_WEB_SYNC_DEFAULTS_V4, true);
             changed = true;
         }
+        if (!mPreferences.getBoolean(PREF_XMODE_UNIFIED_MIGRATED_V1, false)) {
+            ed.putBoolean(PreferencesActivity.KEY_PREF_XMODE, false);
+            ed.putBoolean(PREF_XMODE_UNIFIED_MIGRATED_V1, true);
+            changed = true;
+        }
         if (!mPreferences.getBoolean(PREF_CAMERA_FLIP_MIGRATED_V2, false)) {
             if (mPreferences.getBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_ENABLED, false)) {
                 ed.putBoolean(PreferencesActivity.KEY_PREF_CAMERA_FLIP_INITIALIZED, true);
@@ -1122,9 +1135,15 @@ public class MainActivity extends EspActivity {
 
     private float getCurrentRawStickPitch() {
         if (mController instanceof AbstractController) {
-            return ((AbstractController) mController).getRawStickPitchDeg();
+            // Match CommanderPacket wire polarity (-mPitch) and web_remote.html (forward = negative deg)
+            float wirePitch = -((AbstractController) mController).getRawStickPitchDeg();
+            return Math.abs(wirePitch) < 1e-4f ? 0.0f : wirePitch;
         }
         return 0.0f;
+    }
+
+    public boolean isFlightModeSyncedFromDrone() {
+        return mFlightModeSyncedFromDrone;
     }
 
     private float getCurrentStickYaw() {
@@ -1443,10 +1462,14 @@ public class MainActivity extends EspActivity {
     }
 
     private void syncPdcaLearningToDrone() {
+        boolean enabled = isPdcaLearningEnabled();
+        if (mDroneWebClient != null) {
+            mDroneWebClient.setDesiredPdcaLearning(enabled);
+        }
         if (mCurrentFlightMode != PosHoldTelemetry.FLIGHT_MODE_POSHOLD || mDroneWebClient == null) {
             return;
         }
-        int cmd = isPdcaLearningEnabled()
+        int cmd = enabled
                 ? PosHoldTelemetry.CMD_PDCA_LEARN_ON
                 : PosHoldTelemetry.CMD_PDCA_LEARN_OFF;
         mDroneWebClient.sendPosHoldCommandAsync(cmd, null);
@@ -1562,6 +1585,7 @@ public class MainActivity extends EspActivity {
     private void applyDetectedFlightMode(int newMode) {
         int prevMode = mCurrentFlightMode;
         mCurrentFlightMode = newMode;
+        mFlightModeSyncedFromDrone = true;
         if (mPresenter != null) {
             mPresenter.updateRuntimeFlightMode(newMode);
         }
@@ -1806,6 +1830,7 @@ public class MainActivity extends EspActivity {
                 if (mDroneWebClient != null) {
                     mDroneWebClient.setUdpLinkActive(true);
                     mDroneWebClient.setDesiredVideoConfig(isUdpWidescreenEnabled(), isAdaptiveQsEnabled());
+                    mDroneWebClient.setDesiredPdcaLearning(isPdcaLearningEnabled());
                     mDroneWebClient.setKnownFlightMode(mCurrentFlightMode);
                     mDroneWebClient.start();
                 }
@@ -1824,6 +1849,7 @@ public class MainActivity extends EspActivity {
                 }
             } else {
                 mControlReady = false;
+                mFlightModeSyncedFromDrone = false;
                 mVideoLiveUiShown.set(false);
                 stopVideoStatsTicker();
                 if (mPosHoldCsvLogger.isAutoLogging() && !mPosHoldCsvLogger.isSavedCurrentSession()
@@ -2312,7 +2338,7 @@ public class MainActivity extends EspActivity {
                     } catch (InterruptedException ignored) {
                     }
                     if (isAutoSaveLogEnabled() && saved.exists() && saved.length() > 0L) {
-                        String tsName = "TinyDrone-flight-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
+                        String tsName = "tiny-drone-app-diag-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
                         String dlPath = PosHoldCsvLogger.saveFileToDownloads(MainActivity.this, saved, tsName);
                         if (dlPath != null) {
                             showToastie("诊断日志已保存至 " + dlPath);
@@ -2345,7 +2371,7 @@ public class MainActivity extends EspActivity {
             });
             if (isAutoSaveLogEnabled() && saved.length() > 0) {
                 dialog.setNeutralButton("保存到 Download", (d, which) -> {
-                    String tsName = "TinyDrone-flight-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
+                    String tsName = "tiny-drone-app-diag-" + PosHoldCsvLogger.formatTimestampForFile() + ".csv";
                     String dlPath = PosHoldCsvLogger.saveFileToDownloads(MainActivity.this, saved, tsName);
                     showToastie(dlPath != null ? ("已保存至 " + dlPath) : "保存失败");
                 });
@@ -2516,6 +2542,7 @@ public class MainActivity extends EspActivity {
         syncPosHoldButtons();
         if (mDroneWebClient != null) {
             mDroneWebClient.setDesiredVideoConfig(isUdpWidescreenEnabled(), isAdaptiveQsEnabled());
+            mDroneWebClient.setDesiredPdcaLearning(isPdcaLearningEnabled());
             if (!mUdpConnected && !mResumeUdpAfterPreferences) {
                 mDroneWebClient.probeFeaturesAsync();
             }

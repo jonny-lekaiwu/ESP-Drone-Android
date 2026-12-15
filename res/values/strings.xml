@@ -19,7 +19,7 @@
     <string name="linkQualityIconContentDescription">Link quality icon</string>
 
     <!-- PosHold / AltHold Assisted Dock (synchronized with Web UI) -->
-    <string name="poshold_btn_idle">怠速</string>
+    <string name="poshold_btn_idle">体检</string>
     <string name="poshold_btn_takeoff">起飞</string>
     <string name="poshold_btn_land">降落</string>
     <string name="poshold_btn_estop">急停</string>

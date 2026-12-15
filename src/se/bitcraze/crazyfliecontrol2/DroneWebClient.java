@@ -21,6 +21,7 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.security.SecureRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Wi-Fi-bound RFC-6455 WebSocket (/ws/control) and HTTP (/api/features, /api/telemetry, /api/control)
@@ -57,6 +58,7 @@ public final class DroneWebClient {
     private volatile Thread mWorkerThread;
     private volatile long mLastWsTelemetryAtMs;
     private volatile long mLastWsErrorLogAtMs;
+    private final AtomicBoolean mOneShotTelemInFlight = new AtomicBoolean(false);
 
     public DroneWebClient(Context context, Listener listener) {
         this(context, DEFAULT_HOST, DEFAULT_PORT, listener);
@@ -207,6 +209,24 @@ public final class DroneWebClient {
     public PosHoldTelemetry fetchTelemetryHttpBlocking(int timeoutMs) {
         String body = httpGetText("/api/telemetry", timeoutMs);
         return PosHoldTelemetry.parseTelemetryJson(body);
+    }
+
+    public void fetchTelemetryOnceAsync() {
+        if (!mDesiredConnected || !mOneShotTelemInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                PosHoldTelemetry telem = fetchTelemetryHttpBlocking(600);
+                if (telem != null && mDesiredConnected && mListener != null) {
+                    mListener.onTelemetry(telem);
+                }
+            } finally {
+                mOneShotTelemInFlight.set(false);
+            }
+        }, "TinyDrone-mc-fetch");
+        t.setDaemon(true);
+        t.start();
     }
 
     public String getFirmwareUpdateUrl() {
@@ -369,6 +389,7 @@ public final class DroneWebClient {
                 pinger.start();
 
                 socket.setSoTimeout(2500);
+                int prevWsIdleMs = 0;
                 while (mDesiredConnected && !socket.isClosed()) {
                     try {
                         WsFrame frame = readWsFrame(rawIn);
@@ -383,6 +404,14 @@ public final class DroneWebClient {
                             if (telem != null) {
                                 mLastWsTelemetryAtMs = System.currentTimeMillis();
                                 mKnownFlightMode = telem.flightMode;
+                                int curIdleMs = (telem.posholdPhase == PosHoldTelemetry.PHASE_GROUND)
+                                        ? telem.armedIdleMs : 0;
+                                if (telem.posholdPhase == PosHoldTelemetry.PHASE_GROUND
+                                        && ((prevWsIdleMs > 3400 && curIdleMs > 0 && curIdleMs <= 3400)
+                                        || (prevWsIdleMs > 0 && curIdleMs == 0))) {
+                                    fetchTelemetryOnceAsync();
+                                }
+                                prevWsIdleMs = curIdleMs;
                                 if (mListener != null) {
                                     mListener.onTelemetry(telem);
                                 }

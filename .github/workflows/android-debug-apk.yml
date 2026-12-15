@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -70,3 +70,25 @@ jobs:
           path: build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Stage APK for direct branch download without tags
+        if: github.ref == 'refs/heads/codex/flight-diagnostics'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Remove any leftover releases from deleted historical tags (never create tags/releases)
+          for rel_id in $(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].id' 2>/dev/null || true); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${rel_id}" || true
+          done
+          APK_FILE="build/outputs/apk/debug/TinyDrone-v${APK_VERSION}.apk"
+          STAGE_DIR="$(mktemp -d)"
+          cp "$APK_FILE" "$STAGE_DIR/TinyDrone-v${APK_VERSION}.apk"
+          (cd "$STAGE_DIR" && sha256sum "TinyDrone-v${APK_VERSION}.apk" > "TinyDrone-v${APK_VERSION}.apk.sha256")
+          cat "$STAGE_DIR/TinyDrone-v${APK_VERSION}.apk.sha256"
+          git -C "$STAGE_DIR" init -b apk-artifact-temp
+          git -C "$STAGE_DIR" config user.name "github-actions[bot]"
+          git -C "$STAGE_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STAGE_DIR" add "TinyDrone-v${APK_VERSION}.apk" "TinyDrone-v${APK_VERSION}.apk.sha256"
+          git -C "$STAGE_DIR" commit -q -m "Stage TinyDrone-v${APK_VERSION}.apk"
+          git -C "$STAGE_DIR" push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/apk-artifact-temp

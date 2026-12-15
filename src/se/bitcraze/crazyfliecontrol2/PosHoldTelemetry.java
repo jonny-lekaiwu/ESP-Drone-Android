@@ -1,5 +1,6 @@
 package se.bitcraze.crazyfliecontrol2;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -94,6 +95,15 @@ public final class PosHoldTelemetry {
     public float cmdRoll;
     public float cmdPitch;
     public float cmdYaw;
+    public int mcSeq;
+    public int mcState;
+    public int mcFlags;
+    public final int[] mcVib = new int[4];
+    public final int[] mcSag = new int[4];
+
+    private static final String[] MOTOR_POS_NAMES = {
+            "右前M1", "右后M2", "左后M3", "左前M4"
+    };
 
     public static final class FeaturesInfo {
         public String version = "";
@@ -238,8 +248,10 @@ public final class PosHoldTelemetry {
             return "手动控制";
         }
         if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
-            return String.format(Locale.US, "%s %.1fs",
-                    isPosHold ? "定点怠速" : "定高怠速", armedIdleMs / 1000.0f);
+            boolean checking = armedIdleMs > 3440;
+            String tag = isPosHold ? (checking ? "定点体检" : "定点怠速")
+                    : (checking ? "定高体检" : "定高怠速");
+            return String.format(Locale.US, "%s %.1fs", tag, armedIdleMs / 1000.0f);
         }
         if (posholdPhase == PHASE_GROUND) {
             return isPosHold ? "定点待命" : "定高待命";
@@ -264,7 +276,8 @@ public final class PosHoldTelemetry {
                 ? resolvedAltSensorCfg : altSensorCfg;
         String modePrefix = isPosHold ? "定点" : ("定高(" + altSensorShortTag(effCfg) + ")");
         if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
-            return String.format(Locale.US, "%s-怠速 %.1fs", modePrefix, armedIdleMs / 1000.0f);
+            String stage = armedIdleMs > 3440 ? "体检中" : "怠速";
+            return String.format(Locale.US, "%s-%s %.1fs", modePrefix, stage, armedIdleMs / 1000.0f);
         }
         String[] labels = isPosHold ? POSHOLD_PHASE_LABELS : ALTHOLD_PHASE_LABELS;
         String phaseLabel = (posholdPhase >= 0 && posholdPhase < labels.length)
@@ -424,9 +437,54 @@ public final class PosHoldTelemetry {
             t.cmdRoll = (float) o.optDouble("cmdRoll", 0.0);
             t.cmdPitch = (float) o.optDouble("cmdPitch", 0.0);
             t.cmdYaw = (float) o.optDouble("cmdYaw", 0.0);
+            t.mcSeq = o.optInt("mcSeq", 0);
+            t.mcState = o.optInt("mcState", 0);
+            t.mcFlags = o.optInt("mcFlags", 0);
+            JSONArray vibArr = o.optJSONArray("mcVib");
+            if (vibArr != null) {
+                for (int i = 0; i < 4 && i < vibArr.length(); i++) {
+                    t.mcVib[i] = vibArr.optInt(i, 0);
+                }
+            }
+            JSONArray sagArr = o.optJSONArray("mcSag");
+            if (sagArr != null) {
+                for (int i = 0; i < 4 && i < sagArr.length(); i++) {
+                    t.mcSag[i] = sagArr.optInt(i, 0);
+                }
+            }
             return t;
         } catch (JSONException e) {
             return null;
         }
+    }
+
+    public boolean hasCompletedMotorCheck() {
+        return mcState == 2 && mcSeq > 0;
+    }
+
+    public String formatMotorCheckSummary() {
+        StringBuilder issues = new StringBuilder();
+        boolean hasHardNoSpin = false;
+        for (int i = 0; i < 4; i++) {
+            int flag = (mcFlags >> (2 * i)) & 0x03;
+            if (flag == 0) continue;
+            if (issues.length() > 0) issues.append("；");
+            if (flag == 3) {
+                hasHardNoSpin = true;
+                issues.append(MOTOR_POS_NAMES[i]).append("未转或卡滞(查插头/焊点/异物)");
+            } else if (flag == 2) {
+                issues.append(MOTOR_POS_NAMES[i])
+                        .append("负载偏重(压降").append(mcSag[i]).append("mV，查桨底间隙/缠绕)");
+            } else if (flag == 1) {
+                issues.append(MOTOR_POS_NAMES[i])
+                        .append("振动偏大(").append(mcVib[i]).append("mg，查胶圈/脚座锁扣/桨叶)");
+            }
+        }
+        if (issues.length() == 0) {
+            return String.format(Locale.US,
+                    "体检正常：四电机良好 (振动 %d/%d/%d/%dmg)",
+                    mcVib[0], mcVib[1], mcVib[2], mcVib[3]);
+        }
+        return (hasHardNoSpin ? "体检异常：" : "体检提示：") + issues;
     }
 }

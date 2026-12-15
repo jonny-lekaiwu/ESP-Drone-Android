@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="AppTheme" parent="Theme.MaterialComponents.Light.NoActionBar">
-        <!-- Customize your theme here. -->
-        <item name="colorPrimary">#3EC2FC</item>
-        <item name="colorPrimaryDark">#99acc1</item>
-        <item name="colorAccent">#FF4081</item>
+    <style name="AppTheme" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">#36C86B</item>
+        <item name="colorPrimaryDark">#0B0E12</item>
+        <item name="colorAccent">#36C86B</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
     </style>
 </resources>

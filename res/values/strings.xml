@@ -10,7 +10,7 @@
     <string name="battery_text">%1$.2fV</string>
     <string name="battery_text_placeholder">--V</string>
     <string name="video_content_description">TinyDrone live video</string>
-    <string name="video_waiting">Waiting for UDP video</string>
+    <string name="video_waiting">点击右上角连接开启全屏图传</string>
     <string name="carefree_mode">无头模式</string>
     <string name="carefree_mode_short">无头</string>
     <string name="camera_flip_short">翻转</string>
@@ -19,9 +19,9 @@
     <string name="linkQualityIconContentDescription">Link quality icon</string>
 
     <!-- PosHold / AltHold Assisted Dock (synchronized with Web UI) -->
-    <string name="poshold_btn_idle">解锁怠速</string>
-    <string name="poshold_btn_takeoff">一键起飞</string>
-    <string name="poshold_btn_land">一键降落</string>
+    <string name="poshold_btn_idle">怠速</string>
+    <string name="poshold_btn_takeoff">起飞</string>
+    <string name="poshold_btn_land">降落</string>
     <string name="poshold_btn_estop">急停</string>
     <string name="poshold_btn_estop_confirm">再点急停!</string>
     <string name="poshold_btn_estop_clear">解除急停</string>
@@ -165,6 +165,30 @@
     <string name="preferences_web_sync_category">飞行辅助与飞控同步设置</string>
     <string name="preferences_firmware_version_title">固件当前版本</string>
     <string name="preferences_firmware_version_unknown">--</string>
+    <string name="preferences_udp_widescreen_title">高清宽屏 (480×272)</string>
+    <string name="preferences_udp_widescreen_summary">开启后 App 通过 UDP 接收 480×272 (16:9) 高清宽屏图传；实体遥控器连接自动保持 320×240</string>
+    <string name="preferences_adaptive_qs_title">自适应图传画质</string>
+    <string name="preferences_adaptive_qs_summary">信道通畅时保持高清画质，复杂纹理或无线干扰时动态稳帧防卡顿</string>
+    <string name="preferences_video_cover_title">画面铺满全屏</string>
+    <string name="preferences_video_cover_summary">横屏飞行时图传画面无黑边铺满屏幕（竖屏自动完整比例显示）</string>
+    <string name="hud_connect_disconnected">连接</string>
+    <string name="hud_connect_connected">已连接</string>
+    <string name="hud_mode_standby">待命</string>
+    <string name="hud_video_stats_initial">LIVE · -- FPS</string>
+    <string name="hud_orientation_portrait">竖屏</string>
+    <string name="hud_orientation_landscape">横屏</string>
+    <string name="hud_stick_left_default">升降 / 转向</string>
+    <string name="hud_stick_right_default">前后 / 左右</string>
+    <string name="hud_settings_title">设置</string>
+    <string name="hud_settings_fw_version">当前版本</string>
+    <string name="hud_settings_roll_trim">Roll微调</string>
+    <string name="hud_settings_pitch_trim">Pitch微调</string>
+    <string name="hud_settings_yaw_lock">YAW锁定</string>
+    <string name="hud_settings_switch_portrait">切换竖屏</string>
+    <string name="hud_settings_switch_landscape">切换横屏</string>
+    <string name="hud_settings_reset">重置设置</string>
+    <string name="hud_settings_advanced">高级设置</string>
+    <string name="hud_settings_close">关闭</string>
     <string name="preferences_auto_save_log_title">自动保存日志</string>
     <string name="preferences_auto_save_log_summary">一键起飞时自动记录飞行遥测，落地后自动保存 CSV 到下载目录(Downloads)</string>
     <string name="preferences_show_detail_diag_title">显示详细数据</string>

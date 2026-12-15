@@ -1,428 +1,1224 @@
+<?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/root_layout"
     android:layout_width="match_parent"
-    android:layout_height="match_parent" >
+    android:layout_height="match_parent">
 
-    <!-- HEADER start -->
-    <ImageView
-        android:id="@+id/battery_icon"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:src="@drawable/ic_battery_std_black_18dp"
-        android:labelFor="@+id/battery_text"
-        android:layout_marginLeft="10dp"
-        android:layout_marginStart="10dp"
-        android:layout_marginTop="5dp"
-        android:layout_alignParentTop="true"
-        android:layout_alignParentLeft="true"
-        android:layout_alignParentStart="true"
-        android:contentDescription="@string/batteryIconContentDescription"/>
-
-    <TextView
-        android:id="@+id/battery_text"
-        android:layout_width="wrap_content"
-        android:minWidth="44dp"
-        android:layout_height="wrap_content"
-        android:text="@string/battery_text_placeholder"
-        android:textAppearance="?android:attr/textAppearanceSmall"
-        android:textAlignment="viewEnd"
-        android:gravity="end"
-        android:layout_alignBottom="@+id/battery_icon"
-        android:layout_toRightOf="@+id/battery_icon"
-        android:layout_toEndOf="@+id/battery_icon" />
-
-    <ImageView
-        android:id="@+id/linkQuality_icon"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:src="@drawable/ic_wifi_tethering_black_18dp"
-        android:labelFor="@+id/linkQuality_text"
-        android:layout_marginLeft="5dp"
-        android:layout_marginStart="5dp"
-        android:layout_marginRight="2dp"
-        android:layout_marginEnd="2dp"
-        android:layout_alignBottom="@+id/battery_icon"
-        android:layout_toRightOf="@+id/battery_text"
-        android:layout_toEndOf="@+id/battery_text"
-        android:contentDescription="@string/linkQualityIconContentDescription"/>
-
-    <TextView
-        android:id="@+id/linkQuality_text"
-        android:layout_width="35dp"
-        android:layout_height="wrap_content"
-        android:text="@string/linkQuality_text"
-        android:textAppearance="?android:attr/textAppearanceSmall"
-        android:textAlignment="viewEnd"
-        android:gravity="end"
-        android:layout_alignBottom="@+id/linkQuality_icon"
-        android:layout_toRightOf="@+id/linkQuality_icon"
-        android:layout_toEndOf="@+id/linkQuality_icon" />
-
-    <ImageButton
-        android:id="@+id/imageButton_connect"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentTop="true"
-        android:layout_toLeftOf="@+id/imageButton_settings"
-        android:layout_toStartOf="@+id/imageButton_settings"
-        android:layout_marginBottom="5dp"
-        android:layout_marginLeft="10dp"
-        android:layout_marginStart="10dp"
-        android:layout_marginRight="6dp"
-        android:layout_marginEnd="6dp"
-        android:layout_marginTop="5dp"
-        android:background="@drawable/custom_button"
-        android:src="@drawable/ic_action_import_export"
-        android:elevation="4dp"
-        android:contentDescription="@string/menu_connect_ContentDescription"/>
-
-    <ImageButton
-        android:id="@+id/imageButton_settings"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentTop="true"
-        android:layout_alignParentRight="true"
-        android:layout_alignParentEnd="true"
-        android:layout_marginBottom="5dp"
-        android:layout_marginLeft="6dp"
-        android:layout_marginStart="6dp"
-        android:layout_marginRight="10dp"
-        android:layout_marginEnd="10dp"
-        android:layout_marginTop="5dp"
-        android:background="@drawable/custom_button"
-        android:src="@drawable/ic_action_settings_light"
-        android:elevation="4dp"
-        android:contentDescription="@string/menu_preferences_ContentDescription"/>
-
-    <Button
-        android:id="@+id/button_flight_diagnostics"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:minHeight="44dp"
-        android:layout_below="@id/imageButton_settings"
-        android:layout_alignEnd="@id/imageButton_settings"
-        android:layout_alignRight="@id/imageButton_settings"
-        android:elevation="4dp"
-        android:text="@string/flight_diagnostics_title"
-        android:visibility="gone" />
-
-    <!-- HEADER end -->
-
-    <ImageButton
-        android:id="@+id/button_ledRing"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginLeft="6dp"
-        android:layout_marginRight="6dp"
-        android:layout_alignBottom="@+id/button_headLight"
-        android:layout_toLeftOf="@id/button_headLight"
-        android:layout_toStartOf="@id/button_headLight"
-        android:background="@drawable/custom_button_action"
-        android:src="@drawable/ic_led_ring"
-        android:elevation="2dp"
-        android:onClick="switchLedRingEffect"
-        android:contentDescription="@string/button_ledring_contentDescription"
-        android:visibility="gone"/>
-
-    <ImageButton
-        android:id="@+id/button_headLight"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginLeft="6dp"
-        android:layout_marginRight="6dp"
-        android:layout_alignParentTop="true"
-        android:layout_centerHorizontal="true"
-        android:background="@drawable/custom_button_action"
-        android:src="@drawable/ic_headlight"
-        android:elevation="2dp"
-        android:onClick="toggleHeadlight"
-        android:contentDescription="@string/button_headlight_contentDescription"
-        android:visibility="gone"/>
-
-    <ImageButton
-        android:id="@+id/button_buzzerSound"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:layout_marginLeft="6dp"
-        android:layout_marginRight="6dp"
-        android:layout_alignBottom="@+id/button_headLight"
-        android:layout_toRightOf="@id/button_headLight"
-        android:layout_toEndOf="@id/button_headLight"
-        android:background="@drawable/custom_button_action"
-        android:src="@drawable/ic_volume_up_black"
-        android:elevation="2dp"
-        android:onClick="playBuzzerSound"
-        android:contentDescription="@string/button_buzzer_contentDescription"
-        android:visibility="gone"/>
-
-    <se.bitcraze.crazyfliecontrol2.FlightDataView
-        android:id="@+id/flightdataview"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:layout_centerHorizontal="true"
-        android:layout_alignParentTop="true" />
-
-    <ImageView
+    <!-- 0. Fullscreen Edge-to-Edge OpenGL ES 2.0 Video Stage (8x8 Deblock + AMD CAS Shader) -->
+    <se.bitcraze.crazyfliecontrol2.GlVideoSurfaceView
         android:id="@+id/video_view"
-        android:layout_width="400dp"
-        android:layout_height="300dp"
-        android:layout_centerHorizontal="true"
-        android:layout_below="@+id/flightdataview"
-        android:layout_marginTop="1dp"
-        android:background="#000000"
-        android:contentDescription="@string/video_content_description"
-        android:scaleType="centerCrop" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/video_content_description" />
 
+    <!-- Soft Top & Bottom Daylight Contrast Scrims -->
+    <View
+        android:id="@+id/video_scrim_top"
+        android:layout_width="match_parent"
+        android:layout_height="108dp"
+        android:layout_alignParentTop="true"
+        android:background="@drawable/hud_scrim_top"
+        android:clickable="false"
+        android:focusable="false" />
+
+    <View
+        android:id="@+id/video_scrim_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="120dp"
+        android:layout_alignParentBottom="true"
+        android:background="@drawable/hud_scrim_bottom"
+        android:clickable="false"
+        android:focusable="false" />
+
+    <!-- Disconnected / Reconnecting Frosted Video Status Pill -->
     <TextView
         android:id="@+id/video_status"
-        android:layout_width="380dp"
-        android:layout_height="300dp"
-        android:layout_alignLeft="@id/video_view"
-        android:layout_alignRight="@id/video_view"
-        android:layout_alignTop="@id/video_view"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_centerInParent="true"
+        android:background="@drawable/hud_video_placeholder_bg"
         android:gravity="center"
+        android:paddingLeft="18dp"
+        android:paddingTop="10dp"
+        android:paddingRight="18dp"
+        android:paddingBottom="10dp"
         android:text="@string/video_waiting"
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:visibility="gone" />
+        android:textColor="#DCF0F5FA"
+        android:textSize="13sp"
+        android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/poshold_diag"
-        android:layout_width="wrap_content"
-        android:maxWidth="392dp"
+    <!-- 1. Top Frosted-Glass HUD Bar -->
+    <RelativeLayout
+        android:id="@+id/hud_topbar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_alignTop="@id/video_view"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/poshold_diag_bg"
-        android:ellipsize="end"
-        android:paddingLeft="9dp"
-        android:paddingTop="3dp"
-        android:paddingRight="9dp"
-        android:paddingBottom="3dp"
-        android:singleLine="true"
-        android:text="@string/poshold_diag_placeholder"
-        android:textColor="#BFE4FF"
-        android:textSize="10.5sp"
-        android:typeface="monospace"
-        android:elevation="5dp"
-        android:visibility="gone" />
+        android:layout_alignParentTop="true"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp">
 
-    <LinearLayout
-        android:id="@+id/flight_status_row"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/video_view"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="3dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/rid_operation_status"
+        <!-- Top-Left Cluster: [Mode · Height] + [LIVE · FPS] + [ToF/Flow/Motor Diag] -->
+        <LinearLayout
+            android:id="@+id/hud_top_left"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/rid_operation_status_initial"
-            android:textAppearance="?android:attr/textAppearanceSmall"
-            android:textSize="12sp" />
+            android:layout_alignParentStart="true"
+            android:layout_alignParentLeft="true"
+            android:layout_alignParentTop="true"
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/altitude_hold_status"
+            <LinearLayout
+                android:id="@+id/hud_mode_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/hud_pill_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp">
+
+                <TextView
+                    android:id="@+id/hud_mode_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="@string/hud_mode_standby"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/hud_height_sep"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="6dp"
+                    android:layout_marginRight="6dp"
+                    android:text="·"
+                    android:textColor="#8CFFFFFF"
+                    android:textSize="12.5sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/hud_relative_height"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="--m"
+                    android:textColor="#F2EBF8FF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/video_stats_row"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="4dp">
+
+                <View
+                    android:id="@+id/live_dot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:background="@drawable/hud_live_dot_idle" />
+
+                <TextView
+                    android:id="@+id/video_stats_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginLeft="6dp"
+                    android:shadowColor="#B8000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    android:singleLine="true"
+                    android:text="@string/hud_video_stats_initial"
+                    android:textColor="#EBFFFFFF"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/poshold_diag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/hud_diag_pill_bg"
+                android:ellipsize="end"
+                android:maxWidth="420dp"
+                android:paddingLeft="10dp"
+                android:paddingTop="3dp"
+                android:paddingRight="10dp"
+                android:paddingBottom="3dp"
+                android:singleLine="true"
+                android:text="@string/poshold_diag_placeholder"
+                android:textColor="#EBD6EEFF"
+                android:textSize="9.5sp"
+                android:typeface="monospace"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Top-Right Cluster: [连接/已连接] [Battery 3.82 V] [竖屏/横屏] [⚙] -->
+        <LinearLayout
+            android:id="@+id/hud_top_right"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_marginLeft="8dp"
-            android:text="@string/altitude_hold_locked"
-            android:textAppearance="?android:attr/textAppearanceSmall"
-            android:textSize="12sp"
+            android:layout_alignParentTop="true"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentRight="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/connect_pill_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/hud_pill_bg"
+                android:clickable="true"
+                android:contentDescription="@string/menu_connect_ContentDescription"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="13dp"
+                android:paddingRight="13dp">
+
+                <se.bitcraze.crazyfliecontrol2.HudIconView
+                    android:id="@+id/connect_link_icon"
+                    android:layout_width="15dp"
+                    android:layout_height="15dp" />
+
+                <TextView
+                    android:id="@+id/connect_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginLeft="6dp"
+                    android:singleLine="true"
+                    android:text="@string/hud_connect_disconnected"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/battery_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/hud_pill_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp">
+
+                <se.bitcraze.crazyfliecontrol2.BatteryMeterView
+                    android:id="@+id/battery_meter"
+                    android:layout_width="22dp"
+                    android:layout_height="12dp" />
+
+                <TextView
+                    android:id="@+id/battery_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="7dp"
+                    android:layout_marginLeft="7dp"
+                    android:singleLine="true"
+                    android:text="-- V"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/orientation_quick_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/hud_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingLeft="11dp"
+                android:paddingRight="11dp">
+
+                <se.bitcraze.crazyfliecontrol2.HudIconView
+                    android:id="@+id/orientation_quick_icon"
+                    android:layout_width="15dp"
+                    android:layout_height="15dp" />
+
+                <TextView
+                    android:id="@+id/orientation_quick_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginLeft="5dp"
+                    android:singleLine="true"
+                    android:text="@string/hud_orientation_portrait"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/settings_circle_btn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/hud_circle_btn_bg"
+                android:clickable="true"
+                android:contentDescription="@string/menu_preferences_ContentDescription"
+                android:focusable="true">
+
+                <se.bitcraze.crazyfliecontrol2.HudIconView
+                    android:id="@+id/settings_gear_icon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/button_flight_diagnostics"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_below="@id/hud_top_right"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentRight="true"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/hud_pill_bg"
+            android:minHeight="32dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:text="@string/flight_diagnostics_title"
+            android:textColor="#F2FFFFFF"
+            android:textSize="11.5sp"
             android:visibility="gone" />
+    </RelativeLayout>
+
+    <!-- 2. Bottom Translucent Frosted Virtual Joysticks -->
+    <LinearLayout
+        android:id="@+id/stick_wrap_left"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentStart="true"
+        android:layout_alignParentLeft="true"
+        android:layout_alignParentBottom="true"
+        android:layout_marginStart="20dp"
+        android:layout_marginLeft="20dp"
+        android:layout_marginBottom="12dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <com.MobileAnarchy.Android.Widgets.Joystick.JoystickView
+            android:id="@+id/joystick_left"
+            android:layout_width="164dp"
+            android:layout_height="164dp" />
+
+        <TextView
+            android:id="@+id/stick_left_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:shadowColor="#C8000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="5"
+            android:singleLine="true"
+            android:text="@string/hud_stick_left_default"
+            android:textColor="#E6FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/poshold_status_banner"
+    <LinearLayout
+        android:id="@+id/stick_wrap_right"
         android:layout_width="wrap_content"
-        android:maxWidth="460dp"
+        android:layout_height="wrap_content"
+        android:layout_alignParentEnd="true"
+        android:layout_alignParentRight="true"
+        android:layout_alignParentBottom="true"
+        android:layout_marginEnd="20dp"
+        android:layout_marginRight="20dp"
+        android:layout_marginBottom="12dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <com.MobileAnarchy.Android.Widgets.Joystick.JoystickView
+            android:id="@+id/joystick_right"
+            android:layout_width="164dp"
+            android:layout_height="164dp" />
+
+        <TextView
+            android:id="@+id/stick_right_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:shadowColor="#C8000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="5"
+            android:singleLine="true"
+            android:text="@string/hud_stick_right_default"
+            android:textColor="#E6FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 3. Bottom-Center Frosted Pill Action Dock: [怠速] [起飞] [降落] [急停] -->
+    <LinearLayout
+        android:id="@+id/action_dock"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
         android:layout_centerHorizontal="true"
-        android:layout_marginBottom="6dp"
-        android:background="@drawable/poshold_status_bg"
-        android:ellipsize="end"
+        android:layout_marginBottom="14dp"
         android:gravity="center"
-        android:paddingLeft="14dp"
-        android:paddingTop="4dp"
-        android:paddingRight="14dp"
-        android:paddingBottom="4dp"
-        android:singleLine="true"
-        android:text="@string/poshold_status_initial"
-        android:textColor="#DCE5EC"
-        android:textSize="11.5sp"
-        android:elevation="5dp"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/quick_toggles_row"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/battery_icon"
-        android:layout_alignParentStart="true"
-        android:layout_alignParentLeft="true"
-        android:layout_marginStart="14dp"
-        android:layout_marginLeft="14dp"
-        android:layout_marginTop="8dp"
-        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:elevation="5dp">
-
-        <ImageButton
-            android:id="@+id/joystick_left_hlock"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:background="@drawable/custom_button"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_horizontal" />
-
-        <TextView
-            android:id="@+id/carefree_mode_toggle"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="10dp"
-            android:layout_marginLeft="10dp"
-            android:background="@drawable/custom_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/carefree_mode_short"
-            android:textColor="#000000"
-            android:textSize="10sp" />
-
-        <TextView
-            android:id="@+id/camera_flip_toggle"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="10dp"
-            android:layout_marginLeft="10dp"
-            android:background="@drawable/custom_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/camera_flip_short"
-            android:textColor="#000000"
-            android:textSize="10sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/poshold_left_dock"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/quick_toggles_row"
-        android:layout_alignParentStart="true"
-        android:layout_alignParentLeft="true"
-        android:layout_marginStart="14dp"
-        android:layout_marginLeft="14dp"
-        android:layout_marginTop="8dp"
-        android:orientation="horizontal"
-        android:elevation="6dp"
         android:visibility="gone">
 
         <TextView
             android:id="@+id/ph_idle_btn"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:background="@drawable/poshold_btn_idle"
+            android:layout_height="37dp"
+            android:background="@drawable/hud_action_idle_bg"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
+            android:minWidth="72dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:singleLine="true"
             android:text="@string/poshold_btn_idle"
-            android:textColor="#FFD97D"
-            android:textSize="12sp"
+            android:textColor="#FFE29A"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/ph_takeoff_btn"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="7dp"
-            android:layout_marginLeft="7dp"
-            android:background="@drawable/poshold_btn_takeoff"
+            android:layout_height="37dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginLeft="10dp"
+            android:background="@drawable/hud_action_btn_bg"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
+            android:minWidth="78dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:singleLine="true"
             android:text="@string/poshold_btn_takeoff"
-            android:textColor="#8AF0AE"
-            android:textSize="12sp"
+            android:textColor="#F5FFFFFF"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/ph_land_btn"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="7dp"
-            android:layout_marginLeft="7dp"
-            android:background="@drawable/poshold_btn_land"
+            android:layout_height="37dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginLeft="10dp"
+            android:background="@drawable/hud_action_btn_bg"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
+            android:minWidth="78dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:singleLine="true"
             android:text="@string/poshold_btn_land"
-            android:textColor="#A7D8FF"
-            android:textSize="12sp"
+            android:textColor="#F5FFFFFF"
+            android:textSize="13sp"
             android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/poshold_right_dock"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/imageButton_connect"
-        android:layout_alignParentEnd="true"
-        android:layout_alignParentRight="true"
-        android:layout_marginEnd="16dp"
-        android:layout_marginRight="16dp"
-        android:layout_marginTop="8dp"
-        android:orientation="horizontal"
-        android:elevation="6dp"
-        android:visibility="gone">
 
         <TextView
             android:id="@+id/ph_estop_btn"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:background="@drawable/poshold_btn_estop"
+            android:layout_height="37dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginLeft="10dp"
+            android:background="@drawable/hud_action_estop_bg"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
+            android:minWidth="78dp"
             android:paddingLeft="16dp"
             android:paddingRight="16dp"
+            android:singleLine="true"
             android:text="@string/poshold_btn_estop"
-            android:textColor="#FFB3B3"
-            android:textSize="12sp"
+            android:textColor="#FF6961"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <com.MobileAnarchy.Android.Widgets.Joystick.JoystickView
-        android:id="@+id/joystick_left"
+    <!-- 4. Floating Status Banner Above Action Dock -->
+    <TextView
+        android:id="@+id/poshold_status_banner"
         android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_below="@+id/poshold_left_dock"
-        android:gravity="bottom"
-        android:layout_toLeftOf="@+id/video_view"
-        android:layout_toStartOf="@+id/video_view"/>
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginBottom="60dp"
+        android:background="@drawable/hud_status_toast_bg"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxWidth="480dp"
+        android:paddingLeft="14dp"
+        android:paddingTop="5dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="5dp"
+        android:singleLine="true"
+        android:text="@string/poshold_status_initial"
+        android:textColor="#E6FFFFFF"
+        android:textSize="11.5sp"
+        android:visibility="gone" />
 
-    <com.MobileAnarchy.Android.Widgets.Joystick.JoystickView
-        android:id="@+id/joystick_right"
-        android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_below="@+id/poshold_right_dock"
-        android:gravity="bottom"
-        android:layout_toRightOf="@+id/video_view"
-        android:layout_toEndOf="@+id/video_view"/>
+    <!-- Hidden Internal Legacy Telemetry/Deck Views (Preserves Crazyradio/BLE APIs Uncluttered) -->
+    <FrameLayout
+        android:id="@+id/legacy_hidden_views"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone">
 
+        <se.bitcraze.crazyfliecontrol2.FlightDataView
+            android:id="@+id/flightdataview"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/rid_operation_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/altitude_hold_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/linkQuality_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <ImageButton
+            android:id="@+id/button_ledRing"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="switchLedRingEffect" />
+
+        <ImageButton
+            android:id="@+id/button_headLight"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="toggleHeadlight" />
+
+        <ImageButton
+            android:id="@+id/button_buzzerSound"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="playBuzzerSound" />
+    </FrameLayout>
+
+    <!-- 5. In-App Frosted-Glass Settings Modal Overlay (1-to-1 with web_remote.html #settingsPanel) -->
+    <FrameLayout
+        android:id="@+id/settings_panel_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#9E05080C"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+
+        <ScrollView
+            android:id="@+id/settings_card_scroll"
+            android:layout_width="500dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/hud_settings_card_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:overScrollMode="ifContentScrolls"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingLeft="18dp"
+                android:paddingTop="15dp"
+                android:paddingRight="18dp"
+                android:paddingBottom="15dp">
+
+                <!-- Header: 设置 | 当前版本 | ✕ -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/hud_settings_title"
+                        android:textColor="#F6F7F9"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/hud_settings_fw_version"
+                        android:textColor="#AEB8C2"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/settings_fw_version_value"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginLeft="6dp"
+                        android:layout_marginEnd="10dp"
+                        android:layout_marginRight="10dp"
+                        android:text="--"
+                        android:textColor="#DCE5EC"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_close_top_btn"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="@drawable/hud_close_circle_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:text="✕"
+                        android:textColor="#DCE5EC"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Roll Trim (-5.0° .. +5.0°) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="70dp"
+                        android:layout_height="wrap_content"
+                        android:text="@string/hud_settings_roll_trim"
+                        android:textColor="#E8EEF4"
+                        android:textSize="13sp" />
+
+                    <SeekBar
+                        android:id="@+id/settings_roll_trim_seek"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView
+                        android:id="@+id/settings_roll_trim_val"
+                        android:layout_width="48dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="+0.0°"
+                        android:textColor="#79DFA0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Pitch Trim (-5.0° .. +5.0°) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="70dp"
+                        android:layout_height="wrap_content"
+                        android:text="@string/hud_settings_pitch_trim"
+                        android:textColor="#E8EEF4"
+                        android:textSize="13sp" />
+
+                    <SeekBar
+                        android:id="@+id/settings_pitch_trim_seek"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView
+                        android:id="@+id/settings_pitch_trim_val"
+                        android:layout_width="48dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="+0.0°"
+                        android:textColor="#79DFA0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="#22FFFFFF" />
+
+                <!-- 2-Column Switch Grid (All 10 Web UI Switches) -->
+                <!-- Row 1: 高清宽屏 (480×272) | 自适应图传画质 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_widescreen"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_widescreen"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_udp_widescreen_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_widescreen"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_adaptive_qs"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_adaptive_qs"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_adaptive_qs_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_adaptive_qs"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Row 2: 画面铺满全屏 | 显示详细数据 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_video_cover"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_video_cover"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_video_cover_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_video_cover"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_detail_diag"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_detail_diag"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_show_detail_diag_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_detail_diag"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Row 3: 摄像头翻转 | YAW锁定 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_camera_flip"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_camera_flip"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_camera_flip_title"
+                            android:textColor="#DCE5EC"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_camera_flip"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_yaw_lock"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_yaw_lock"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/hud_settings_yaw_lock"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_yaw_lock"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Row 4: 无头模式 | 锁定旋转 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_carefree"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_carefree"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/carefree_mode"
+                            android:textColor="#DCE5EC"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_carefree"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_rotation_lock"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_rotation_lock"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_screen_rotation_lock_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_rotation_lock"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Row 5: 自动保存日志 | 优化悬停 (Always visible; clickable strictly in POSHOLD_MODE 0x02) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_auto_log"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_auto_log"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_auto_save_log_title"
+                            android:textColor="#67EBA0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_auto_log"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/sw_row_pdca_learning"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_setting_row_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp">
+
+                        <TextView
+                            android:id="@+id/sw_txt_pdca_learning"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="@string/preferences_pdca_learning_title"
+                            android:textColor="#DCE5EC"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <se.bitcraze.crazyfliecontrol2.HudSwitchTrackView
+                            android:id="@+id/sw_trk_pdca_learning"
+                            android:layout_width="34dp"
+                            android:layout_height="20dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Expandable Camera Flip Sub-Options: [水平翻转] [垂直翻转] -->
+                <LinearLayout
+                    android:id="@+id/settings_camera_flip_options"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/flip_opt_horizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_flip_opt_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <se.bitcraze.crazyfliecontrol2.HudIconView
+                            android:id="@+id/flip_chk_horizontal"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_marginLeft="8dp"
+                            android:text="@string/preferences_camera_flip_horizontal_title"
+                            android:textColor="#DCE5EC"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/flip_opt_vertical"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_flip_opt_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <se.bitcraze.crazyfliecontrol2.HudIconView
+                            android:id="@+id/flip_chk_vertical"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_marginLeft="8dp"
+                            android:text="@string/preferences_camera_flip_vertical_title"
+                            android:textColor="#DCE5EC"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="#22FFFFFF" />
+
+                <!-- Bottom Action Buttons -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/settings_orientation_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_btn_teal_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="@string/hud_settings_switch_portrait"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_reset_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_btn_neutral_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="@string/hud_settings_reset"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_fw_update_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_btn_blue_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="@string/preferences_firmware_update_title"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_advanced_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginRight="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/hud_btn_neutral_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="@string/hud_settings_advanced"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_close_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="0.8"
+                        android:background="@drawable/hud_btn_neutral_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="@string/hud_settings_close"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
 </RelativeLayout>

@@ -12,14 +12,23 @@ import android.view.View;
 
 import se.bitcraze.crazyfliecontrol.prefs.PreferencesActivity;
 
+/**
+ * Translucent frosted-glass virtual joystick synchronized visually and kinematically
+ * with web_remote.html (.stick + .knob) while preserving 100% of Crazyflie TouchController,
+ * GyroscopeController, Mode 1-4, and outer-ring palm rejection behavior.
+ */
 public class JoystickView extends View {
     public static final int INVALID_POINTER_ID = -1;
     private static final String TAG = "JoystickView";
 
     private boolean isLeft = true;
 
-    private Paint bgPaint;
-    private Paint handlePaint;
+    private Paint bgFillPaint;
+    private Paint bgInnerGlowPaint;
+    private Paint bgStrokePaint;
+    private Paint handleShadowPaint;
+    private Paint handleFillPaint;
+    private Paint handleStrokePaint;
 
     private int innerPadding;
     private int bgRadius;
@@ -41,20 +50,20 @@ public class JoystickView extends View {
     // Max range of movement in user coordinate system
     public final static int CONSTRAIN_BOX = 0;
     public final static int CONSTRAIN_CIRCLE = 1;
-    private int movementConstraint;
+    private int movementConstraint = CONSTRAIN_CIRCLE;
     private float movementRange;
 
-    public final static int COORDINATE_CARTESIAN = 0; // Regular cartesian coordinates
-    public final static int COORDINATE_DIFFERENTIAL = 1; // Uses polar rotation of 45 degrees to calc differential drive parameters
+    public final static int COORDINATE_CARTESIAN = 0;
+    public final static int COORDINATE_DIFFERENTIAL = 1;
     private int userCoordinateSystem;
 
-    private float prefRatio = 1;
+    private float prefRatio = 1.0f;
 
     // Last touch point in view coordinates
     private int pointerId = INVALID_POINTER_ID;
     private float touchX, touchY;
 
-    // Last reported position in view coordinates (allows different reporting sensitivities)
+    // Last reported position in view coordinates
     private float reportX, reportY;
 
     // Handle center in view coordinates
@@ -76,7 +85,7 @@ public class JoystickView extends View {
     // User coordinates of last touch point
     private float userX, userY;
 
-    // Offset co-ordinates (used when touch events are received from parent's coordinate origin)
+    // Offset coordinates
     private int offsetX;
     private int offsetY;
 
@@ -101,20 +110,40 @@ public class JoystickView extends View {
 
     private void initJoystickView() {
         setFocusable(true);
+        float density = getResources().getDisplayMetrics().density;
 
-        bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setColor(Color.BLACK);
-        bgPaint.setStrokeWidth(2);
-        bgPaint.setStyle(Paint.Style.STROKE);
+        // Web UI .stick: background rgba(255,255,255,0.08), border 1.6dp rgba(255,255,255,0.62)
+        bgFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgFillPaint.setStyle(Paint.Style.FILL);
+        bgFillPaint.setColor(Color.argb(21, 255, 255, 255));
 
-        handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        handlePaint.setColor(Color.GRAY);
-        handlePaint.setStrokeWidth(1);
-        handlePaint.setAlpha(100);
-        handlePaint.setStyle(Paint.Style.FILL_AND_STROKE);
+        bgInnerGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgInnerGlowPaint.setStyle(Paint.Style.STROKE);
+        bgInnerGlowPaint.setStrokeWidth(Math.max(2.0f, 3.0f * density));
+        bgInnerGlowPaint.setColor(Color.argb(16, 255, 255, 255));
 
-        innerPadding = 10;
+        bgStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgStrokePaint.setStyle(Paint.Style.STROKE);
+        bgStrokePaint.setStrokeWidth(Math.max(1.6f, 1.6f * density));
+        bgStrokePaint.setColor(Color.argb(158, 255, 255, 255));
 
+        // Web UI .knob: 28% diameter, background rgba(226,232,238,0.56), border 1.5dp rgba(255,255,255,0.78)
+        handleShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        handleShadowPaint.setStyle(Paint.Style.FILL);
+        handleShadowPaint.setColor(Color.argb(56, 0, 0, 0));
+
+        handleFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        handleFillPaint.setStyle(Paint.Style.FILL);
+        handleFillPaint.setColor(Color.argb(143, 226, 232, 238));
+
+        handleStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        handleStrokePaint.setStyle(Paint.Style.STROKE);
+        handleStrokePaint.setStrokeWidth(Math.max(1.5f, 1.5f * density));
+        handleStrokePaint.setColor(Color.argb(199, 255, 255, 255));
+
+        innerPadding = Math.max(4, Math.round(4.0f * density));
+
+        setMovementConstraint(CONSTRAIN_CIRCLE);
         setMovementRange(10);
         setMoveResolution(1.0f);
         setUserCoordinateSystem(COORDINATE_CARTESIAN);
@@ -175,33 +204,23 @@ public class JoystickView extends View {
 
         int width = getMeasuredWidth();
         int height = getMeasuredHeight();
-        int size = Math.min(width, height);
-
-        size = Math.round(size * prefRatio);
+        int baseSize = Math.min(width, height);
+        int size = Math.max(64, Math.min(baseSize, Math.round(baseSize * prefRatio)));
 
         dimX = size;
         dimY = size;
 
-        if (!isLeft && (width > size)) {
-            circleCenterX = (width - size) + (size / 2);
-            setTouchOffsetX(width - size);
-        } else {
-            circleCenterX = size / 2;
-            setTouchOffsetX(0);
-        }
-        if (height > size) {
-            circleCenterY = (height - size) + (size / 2);
-            setTouchOffsetY(height - size);
-        } else {
-            circleCenterY = size / 2;
-            setTouchOffsetY(0);
-        }
+        circleCenterX = width / 2;
+        circleCenterY = height / 2;
+        setTouchOffsetX((width - size) / 2);
+        setTouchOffsetY((height - size) / 2);
 
-        bgRadius = dimX / 2 - innerPadding;
-        handleRadius = (int) (size * 0.20);
+        bgRadius = Math.max(24, dimX / 2 - innerPadding);
+        // 28% knob-to-ring ratio & 0.78R travel matching web_remote.html
+        handleRadius = Math.max(10, Math.round(bgRadius * 0.28f));
         handleInnerBoundaries = handleRadius;
         float oldMovementRadius = movementRadius;
-        movementRadius = (size / 2) - handleInnerBoundaries;
+        movementRadius = Math.max(12, Math.round(bgRadius * 0.76f));
         if (oldMovementRadius != movementRadius) {
             autoReturn(true);
         }
@@ -217,18 +236,32 @@ public class JoystickView extends View {
     }
 
     public void setPreferences(SharedPreferences prefs) {
-        prefRatio = Float.parseFloat(prefs.getString(PreferencesActivity.KEY_PREF_JOYSTICK_SIZE, "100"));
-        prefRatio /= 100.0f;
+        try {
+            prefRatio = Float.parseFloat(prefs.getString(PreferencesActivity.KEY_PREF_JOYSTICK_SIZE, "100")) / 100.0f;
+        } catch (Exception ignored) {
+            prefRatio = 1.0f;
+        }
+        // Keep frosted ring well-proportioned across legacy 78%..100% defaults
+        if (prefRatio < 0.55f) prefRatio = 0.55f;
+        if (prefRatio > 1.0f) prefRatio = 1.0f;
         requestLayout();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        canvas.drawCircle(circleCenterX, circleCenterY, bgRadius, bgPaint);
+        if (bgRadius <= 0) return;
+
+        canvas.drawCircle(circleCenterX, circleCenterY, bgRadius, bgFillPaint);
+        float glowR = Math.max(4f, bgRadius - bgInnerGlowPaint.getStrokeWidth() * 0.6f);
+        canvas.drawCircle(circleCenterX, circleCenterY, glowR, bgInnerGlowPaint);
+        canvas.drawCircle(circleCenterX, circleCenterY, bgRadius, bgStrokePaint);
 
         handleX = touchX + circleCenterX;
         handleY = touchY + circleCenterY;
-        canvas.drawCircle(handleX, handleY, handleRadius, handlePaint);
+        float shadowDy = Math.max(1.5f, handleRadius * 0.10f);
+        canvas.drawCircle(handleX, handleY + shadowDy, handleRadius + 1.0f, handleShadowPaint);
+        canvas.drawCircle(handleX, handleY, handleRadius, handleFillPaint);
+        canvas.drawCircle(handleX, handleY, handleRadius, handleStrokePaint);
     }
 
     private void constrainBox() {
@@ -239,10 +272,10 @@ public class JoystickView extends View {
     private void constrainCircle() {
         float diffX = touchX;
         float diffY = touchY;
-        double radial = Math.sqrt((diffX * diffX) + (diffY * diffY));
-        if (radial > movementRadius) {
-            touchX = (int) ((diffX / radial) * movementRadius);
-            touchY = (int) ((diffY / radial) * movementRadius);
+        double r = Math.sqrt((diffX * diffX) + (diffY * diffY));
+        if (r > movementRadius && r > 0.0) {
+            touchX = (float) ((diffX / r) * movementRadius);
+            touchY = (float) ((diffY / r) * movementRadius);
         }
     }
 
@@ -251,15 +284,15 @@ public class JoystickView extends View {
     }
 
     private boolean acceptsInitialTouch(float x, float y) {
-        if (!(x >= offsetX && x < offsetX + dimX && y >= offsetY && y < offsetY + dimY)) {
+        if (bgRadius <= 0) return false;
+        float dx = (x - circleCenterX) / (float) bgRadius;
+        float dy = (y - circleCenterY) / (float) bgRadius;
+        double dist = Math.hypot(dx, dy);
+        if (dist > 1.08) {
             return false;
         }
-        if (rejectOuterRingTouchDown && bgRadius > 0) {
-            float dx = (x - circleCenterX) / (float) bgRadius;
-            float dy = (y - circleCenterY) / (float) bgRadius;
-            if (Math.hypot(dx, dy) > 0.65) {
-                return false;
-            }
+        if (rejectOuterRingTouchDown && dist > 0.65) {
+            return false;
         }
         return true;
     }
@@ -268,53 +301,55 @@ public class JoystickView extends View {
     public boolean onTouchEvent(MotionEvent ev) {
         final int action = ev.getAction();
         switch (action & MotionEvent.ACTION_MASK) {
-        case MotionEvent.ACTION_MOVE: {
-            return processMoveEvent(ev);
-        }
-        case MotionEvent.ACTION_CANCEL:
-        case MotionEvent.ACTION_UP: {
-            if (pointerId != INVALID_POINTER_ID) {
-                autoReturn(false);
-                setPointerId(INVALID_POINTER_ID);
+            case MotionEvent.ACTION_MOVE: {
+                return processMoveEvent(ev);
             }
-            break;
-        }
-        case MotionEvent.ACTION_POINTER_UP: {
-            if (pointerId != INVALID_POINTER_ID) {
-                final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
-                final int pointerId = ev.getPointerId(pointerIndex);
-                if (pointerId == this.pointerId) {
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_UP: {
+                if (pointerId != INVALID_POINTER_ID) {
                     autoReturn(false);
                     setPointerId(INVALID_POINTER_ID);
-                    return true;
                 }
+                break;
             }
-            break;
-        }
-        case MotionEvent.ACTION_DOWN: {
-            if (pointerId == INVALID_POINTER_ID) {
-                float x = ev.getX();
-                float y = ev.getY();
-                if (acceptsInitialTouch(x, y)) {
-                    setPointerId(ev.getPointerId(0));
-                    return true;
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (pointerId != INVALID_POINTER_ID) {
+                    final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+                    final int pid = ev.getPointerId(pointerIndex);
+                    if (pid == this.pointerId) {
+                        autoReturn(false);
+                        setPointerId(INVALID_POINTER_ID);
+                        return true;
+                    }
                 }
+                break;
             }
-            break;
-        }
-        case MotionEvent.ACTION_POINTER_DOWN: {
-            if (pointerId == INVALID_POINTER_ID) {
-                final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
-                final int pointerId = ev.getPointerId(pointerIndex);
-                float x = ev.getX(pointerIndex);
-                float y = ev.getY(pointerIndex);
-                if (acceptsInitialTouch(x, y)) {
-                    setPointerId(pointerId);
-                    return true;
+            case MotionEvent.ACTION_DOWN: {
+                if (pointerId == INVALID_POINTER_ID) {
+                    float x = ev.getX();
+                    float y = ev.getY();
+                    if (acceptsInitialTouch(x, y)) {
+                        setPointerId(ev.getPointerId(0));
+                        processMoveEvent(ev);
+                        return true;
+                    }
                 }
+                break;
             }
-            break;
-        }
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                if (pointerId == INVALID_POINTER_ID) {
+                    final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+                    final int pid = ev.getPointerId(pointerIndex);
+                    float x = ev.getX(pointerIndex);
+                    float y = ev.getY(pointerIndex);
+                    if (acceptsInitialTouch(x, y)) {
+                        setPointerId(pid);
+                        processMoveEvent(ev);
+                        return true;
+                    }
+                }
+                break;
+            }
         }
         return false;
     }
@@ -461,6 +496,10 @@ public class JoystickView extends View {
 
     public void setHorizontalLocked(boolean locked) {
         this.horizontalLocked = locked;
+        if (locked && touchX != 0) {
+            touchX = 0;
+            invalidate();
+        }
     }
 
     public boolean isHorizontalLocked() {

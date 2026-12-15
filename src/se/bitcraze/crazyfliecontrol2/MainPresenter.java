@@ -69,17 +69,23 @@ public class MainPresenter {
         return mDriver instanceof EspUdpDriver;
     }
 
+    public void syncUdpVideoConfig(boolean widescreen, boolean adaptiveQs) {
+        CrtpDriver drv = mDriver;
+        if (drv instanceof EspUdpDriver) {
+            ((EspUdpDriver) drv).sendVideoConfigNow(widescreen, adaptiveQs);
+        }
+    }
+
     private ConnectionAdapter crazyflieConnectionAdapter = new ConnectionAdapter() {
 
         @Override
         public void connectionRequested() {
-            if (mainActivity != null) mainActivity.showToastie("Connecting ...");
+            if (mainActivity != null) mainActivity.showToastie("正在连接…");
         }
 
         @Override
         public void connected() {
             if (mainActivity == null) return;
-            mainActivity.showToastie("Connected");
             if (mCrazyflie == null) {
                 mainActivity.setConnectionButtonConnected();
                 return;
@@ -90,6 +96,8 @@ public class MainPresenter {
                 mCrazyflie.startConnectionSetup_BLE();
             } else if (driver instanceof EspUdpDriver) {
                 mainActivity.setConnectionButtonConnected();
+                mainActivity.ensureVideoReceiver();
+                mainActivity.setVideoConnectionExpected(true);
                 mainActivity.onUdpLinkConnected(true);
                 mCrazyflie.startConnectionSetup_BLE();
             } else {
@@ -107,7 +115,6 @@ public class MainPresenter {
                 final Toc paramToc = param.getToc();
                 if (paramToc != null) {
                     mParamToc = paramToc;
-                    mainActivity.showToastie("Parameters TOC fetch finished: " + paramToc.getTocSize());
                     checkForBuzzerDeck();
                     checkForNoOfRingEffects();
                     checkForZRanger();
@@ -118,7 +125,6 @@ public class MainPresenter {
                 final Toc logToc = mLogg.getToc();
                 if (logToc != null) {
                     mLogToc = logToc;
-                    mainActivity.showToastie("Log TOC fetch finished: " + logToc.getTocSize());
                     mDefaultLogConfig = createDefaultLogConfig();
                     startLogConfigs(mDefaultLogConfig);
                 }
@@ -147,7 +153,6 @@ public class MainPresenter {
         @Override
         public void disconnected() {
             if (mainActivity != null) {
-                mainActivity.showToastie("Disconnected");
                 mainActivity.setConnectionButtonDisconnected();
                 mainActivity.disableButtonsAndResetBatteryLevel();
                 mainActivity.setVideoConnectionExpected(false);
@@ -183,9 +188,6 @@ public class MainPresenter {
             @Override
             public void updated(String name, Number value) {
                 isZrangerAvailable = mCrazyflie.getParam().getValue("deck.bcZRanger").intValue() == 1;
-                if (isZrangerAvailable && mainActivity != null) {
-                    mainActivity.showToastie("Found zRanger sensor.");
-                }
                 Log.d(LOG_TAG, "is zRanger installed: " + isZrangerAvailable);
             }
         });

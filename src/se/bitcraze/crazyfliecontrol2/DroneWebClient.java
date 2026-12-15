@@ -24,10 +24,7 @@ import java.security.SecureRandom;
 
 /**
  * Wi-Fi-bound RFC-6455 WebSocket (/ws/control) and HTTP (/api/features, /api/telemetry, /api/control)
- * client for Tiny-Drone assisted modes and settings synchronization.
- *
- * Keeps UDP 2390 (EspUdpDriver) and UDP 5000 (UdpVideoReceiver) 100% untouched while exchanging
- * 4-byte 'PH\x01<cmd>' commands and 120-byte binary telemetry over a single persistent TCP socket.
+ * client for Tiny-Drone assisted modes and video/settings synchronization.
  */
 public final class DroneWebClient {
 
@@ -51,6 +48,8 @@ public final class DroneWebClient {
     private volatile boolean mWsOpen;
     private volatile boolean mFastLoggingPoll;
     private volatile int mKnownFlightMode;
+    private volatile boolean mDesiredWidescreen = true;
+    private volatile boolean mDesiredAdaptiveQs = true;
     private volatile Socket mWsSocket;
     private volatile OutputStream mWsOut;
     private final Object mWsWriteLock = new Object();
@@ -74,6 +73,11 @@ public final class DroneWebClient {
 
     public void setFastLoggingPoll(boolean fast) {
         this.mFastLoggingPoll = fast;
+    }
+
+    public void setDesiredVideoConfig(boolean widescreen, boolean adaptiveQs) {
+        this.mDesiredWidescreen = widescreen;
+        this.mDesiredAdaptiveQs = adaptiveQs;
     }
 
     public boolean isWsOpen() {
@@ -131,6 +135,27 @@ public final class DroneWebClient {
         return postControlHttpBlocking(payload, 900);
     }
 
+    public static byte[] buildVqV3Payload(boolean widescreen, boolean adaptiveQs) {
+        byte flags = EspUdpDriver.buildUdpAppVqFlags(widescreen, adaptiveQs);
+        return new byte[]{'V', 'Q', (byte) EspUdpDriver.VQ_PROTOCOL_VERSION_UDP_APP, flags};
+    }
+
+    public void sendVideoConfigAsync(final boolean widescreen, final boolean adaptiveQs) {
+        mDesiredWidescreen = widescreen;
+        mDesiredAdaptiveQs = adaptiveQs;
+        Thread t = new Thread(() -> sendVideoConfigBlocking(widescreen, adaptiveQs), "TinyDrone-vq-cmd");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public boolean sendVideoConfigBlocking(boolean widescreen, boolean adaptiveQs) {
+        byte[] payload = buildVqV3Payload(widescreen, adaptiveQs);
+        if (mWsOpen && sendWsBinaryFrame(payload)) {
+            return true;
+        }
+        return postControlHttpBlocking(payload, 750);
+    }
+
     public static PosHoldTelemetry.FeaturesInfo fetchDefaultFeaturesBlocking(Context context, int timeoutMs) {
         DroneWebClient tmp = new DroneWebClient(context, DEFAULT_HOST, DEFAULT_PORT, null);
         return tmp.fetchFeaturesBlocking(timeoutMs);
@@ -140,6 +165,12 @@ public final class DroneWebClient {
         DroneWebClient tmp = new DroneWebClient(context, DEFAULT_HOST, DEFAULT_PORT, null);
         byte[] payload = new byte[]{0x50, 0x48, 0x01, (byte) (cmdByte & 0xff)};
         return tmp.postControlHttpBlocking(payload, 900);
+    }
+
+    public static boolean sendDefaultVideoConfigBlocking(Context context, boolean widescreen, boolean adaptiveQs) {
+        DroneWebClient tmp = new DroneWebClient(context, DEFAULT_HOST, DEFAULT_PORT, null);
+        byte[] payload = buildVqV3Payload(widescreen, adaptiveQs);
+        return tmp.postControlHttpBlocking(payload, 750);
     }
 
     public PosHoldTelemetry.FeaturesInfo fetchFeaturesBlocking(int timeoutMs) {
@@ -289,6 +320,8 @@ public final class DroneWebClient {
                 mWsOpen = true;
                 if (mListener != null) mListener.onWsStateChanged(true);
 
+                // Sync VQ v3 video config & initial PH ping on WS open
+                sendWsBinaryFrame(buildVqV3Payload(mDesiredWidescreen, mDesiredAdaptiveQs));
                 sendWsBinaryFrame(phPing);
                 final long connectedAt = System.currentTimeMillis();
                 pinger = new Thread(() -> {

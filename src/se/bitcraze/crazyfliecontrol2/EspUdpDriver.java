@@ -1,7 +1,11 @@
 package se.bitcraze.crazyfliecontrol2;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.preference.PreferenceManager;
 import android.util.Log;
 
 import androidx.lifecycle.Observer;
@@ -19,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 
 import se.bitcraze.crazyflie.lib.crtp.CrtpDriver;
 import se.bitcraze.crazyflie.lib.crtp.CrtpPacket;
+import se.bitcraze.crazyflie.lib.crtp.CrtpPort;
+import se.bitcraze.crazyfliecontrol.prefs.PreferencesActivity;
 
 public class EspUdpDriver extends CrtpDriver {
     private static final String TAG = "EspUdpDriver";
@@ -27,17 +33,41 @@ public class EspUdpDriver extends CrtpDriver {
     private static final int DEVICE_PORT = 2390;
     private static final String DEVICE_ADDRESS = "192.168.26.28";
 
+    public static final int VQ_PROTOCOL_VERSION_UDP_APP = 3;
+    public static final int VQ_FLAG_ADAPTIVE_QS = 0x01;
+    public static final int VQ_FLAG_WIDESCREEN = 0x02;
+    public static final int VQ_FLAG_UDP_APP_CLIENT = 0x04;
+    private static final long VQ_KEEPALIVE_INTERVAL_MS = 1000L;
+
     private volatile boolean mConnectMark = false;
     private volatile DatagramSocket mSocket;
     private volatile ReceiveThread mReceiveThread;
     private volatile PostThread mPostThread;
     private final RidStationSender mRidStationSender;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private volatile byte mVideoConfigFlags;
 
     private final EspActivity mActivity;
     private final BlockingQueue<CrtpPacket> mInQueue;
     private final WifiManager mWifiManager;
 
-    private Observer<String> mObserver = new Observer<String>(){
+    private final Runnable mVqKeepaliveRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isConnected()) return;
+            enqueueCurrentVideoConfigPacket();
+            mMainHandler.postDelayed(this, VQ_KEEPALIVE_INTERVAL_MS);
+        }
+    };
+
+    public static byte buildUdpAppVqFlags(boolean widescreen, boolean adaptiveQs) {
+        int flags = VQ_FLAG_UDP_APP_CLIENT;
+        if (adaptiveQs) flags |= VQ_FLAG_ADAPTIVE_QS;
+        if (widescreen) flags |= VQ_FLAG_WIDESCREEN;
+        return (byte) flags;
+    }
+
+    private Observer<String> mObserver = new Observer<String>() {
         @Override
         public void onChanged(String s) {
             TinyDroneLog.write("UDP", "Network observer fired: " + s);
@@ -61,11 +91,16 @@ public class EspUdpDriver extends CrtpDriver {
                         mReceiveThread.start();
                         mPostThread = new PostThread(mSocket, deviceAddress);
                         mPostThread.start();
+
+                        // Immediately announce Android App UDP client (480x272 widescreen + adaptive QS)
+                        // before the first video frame is dispatched on UDP 5000.
+                        refreshVideoFlagsFromPreferences();
+                        enqueueCurrentVideoConfigPacket();
+                        mMainHandler.removeCallbacks(mVqKeepaliveRunnable);
+                        mMainHandler.postDelayed(mVqKeepaliveRunnable, VQ_KEEPALIVE_INTERVAL_MS);
+
                         notifyConnected();
                         TinyDroneLog.write("UDP", "Legacy control connection notified; starting RID");
-                        // RID is auxiliary. Start it only after the legacy control link is
-                        // established, and never let a device-specific location failure
-                        // tear down the flight-control connection.
                         try {
                             mRidStationSender.start();
                         } catch (RuntimeException e) {
@@ -93,7 +128,37 @@ public class EspUdpDriver extends CrtpDriver {
         mWifiManager = (WifiManager) activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         mInQueue = new LinkedBlockingQueue<>();
         mRidStationSender = new RidStationSender(activity, this);
+        refreshVideoFlagsFromPreferences();
         TinyDroneLog.write("UDP", "EspUdpDriver constructor complete");
+    }
+
+    private void refreshVideoFlagsFromPreferences() {
+        try {
+            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(mActivity);
+            boolean wide = prefs.getBoolean(PreferencesActivity.KEY_PREF_UDP_WIDESCREEN, true);
+            boolean adaptive = prefs.getBoolean(PreferencesActivity.KEY_PREF_ADAPTIVE_QS, true);
+            mVideoConfigFlags = buildUdpAppVqFlags(wide, adaptive);
+        } catch (RuntimeException ignored) {
+            mVideoConfigFlags = buildUdpAppVqFlags(true, true);
+        }
+    }
+
+    private void enqueueCurrentVideoConfigPacket() {
+        if (!isConnected()) return;
+        try {
+            CrtpPacket.Header header = new CrtpPacket.Header(2, CrtpPort.PLATFORM);
+            byte[] payload = new byte[]{'V', 'Q', (byte) VQ_PROTOCOL_VERSION_UDP_APP, mVideoConfigFlags};
+            sendPacket(new CrtpPacket(header.getByte(), payload));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to enqueue UDP VQ config packet", e);
+        }
+    }
+
+    public void sendVideoConfigNow(boolean widescreen, boolean adaptiveQs) {
+        mVideoConfigFlags = buildUdpAppVqFlags(widescreen, adaptiveQs);
+        if (!isConnected()) return;
+        enqueueCurrentVideoConfigPacket();
+        mMainHandler.postDelayed(this::enqueueCurrentVideoConfigPacket, 25L);
     }
 
     @Override
@@ -111,6 +176,7 @@ public class EspUdpDriver extends CrtpDriver {
 
     @Override
     public void disconnect() {
+        mMainHandler.removeCallbacksAndMessages(null);
         mActivity.removeBroadcastObserver(mObserver);
         mRidStationSender.stop();
         if (mSocket != null) {
@@ -187,8 +253,6 @@ public class EspUdpDriver extends CrtpDriver {
                 } catch (InterruptedException e) {
                     break;
                 } catch (RuntimeException e) {
-                    // A malformed auxiliary packet must never terminate the
-                    // process or the legacy control connection.
                     TinyDroneLog.write("UDP", "Discarding packet that failed to serialize", e);
                 }
             }
@@ -218,7 +282,6 @@ public class EspUdpDriver extends CrtpDriver {
                     udpPacket.setLength(buf.length);
                     mmSocket.receive(udpPacket);
                     if (udpPacket.getLength() < 2) continue;
-                    Log.w(TAG, "run: ReceiveData");
                     byte[] raw = udpPacket.getData();
                     byte[] data = new byte[udpPacket.getLength() - 1];
                     System.arraycopy(udpPacket.getData(), udpPacket.getOffset(), data, 0, data.length);
@@ -226,7 +289,7 @@ public class EspUdpDriver extends CrtpDriver {
                     for (byte b : data) {
                         checksum += (b & 0xff);
                     }
-                    if (raw[udpPacket.getLength() - 1] != (byte)checksum) {
+                    if (raw[udpPacket.getLength() - 1] != (byte) checksum) {
                         Log.w(TAG, "Receive Invalid packet");
                         continue;
                     }

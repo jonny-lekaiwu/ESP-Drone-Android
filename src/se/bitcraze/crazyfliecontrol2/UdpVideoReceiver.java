@@ -15,8 +15,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Receives the packetized JPEG stream produced by Tiny-Drone wifi_esp32.c. */
+/** Receives the packetized JPEG stream (320x240 or 480x272) produced by Tiny-Drone wifi_esp32.c. */
 public final class UdpVideoReceiver extends Thread {
     public interface Listener {
         void onVideoFrame(Bitmap frame);
@@ -43,6 +44,7 @@ public final class UdpVideoReceiver extends Thread {
     private final BlockingQueue<FrameBuffer> mFreeFrames =
             new ArrayBlockingQueue<>(FRAME_BUFFER_COUNT);
     private final BlockingQueue<FrameBuffer> mDecodeFrames = new ArrayBlockingQueue<>(1);
+    private final AtomicInteger mReceivedFrameCounter = new AtomicInteger(0);
     private volatile DatagramSocket mSocket;
     private volatile Thread mDecoderThread;
     private volatile boolean mVideoExpected;
@@ -67,6 +69,13 @@ public final class UdpVideoReceiver extends Thread {
     public void setVideoExpected(boolean expected) {
         mVideoExpected = expected;
         mVideoExpectedSince = expected ? System.currentTimeMillis() : 0;
+        if (!expected) {
+            mReceivedFrameCounter.set(0);
+        }
+    }
+
+    public int getAndResetReceivedFrameCount() {
+        return mReceivedFrameCounter.getAndSet(0);
     }
 
     @Override public void run() {
@@ -94,7 +103,7 @@ public final class UdpVideoReceiver extends Thread {
                     if (mVideoExpected && now - mVideoExpectedSince > 3000 &&
                             now - lastCompleteFrameAt > 3000 && now - lastProblemReportAt > 1000) {
                         lastProblemReportAt = now;
-                        mListener.onVideoStatus("No UDP video packets - reconnecting");
+                        mListener.onVideoStatus("视频重新连接中…");
                     }
                     continue;
                 }
@@ -102,7 +111,7 @@ public final class UdpVideoReceiver extends Thread {
                     ByteBuffer failure = ByteBuffer.wrap(packet.getData(), 0, HEADER_SIZE)
                             .order(ByteOrder.LITTLE_ENDIAN);
                     if ((failure.getInt() & 0xffffffffL) == 0xffffffffL)
-                        mListener.onVideoStatus("Drone camera capture failed");
+                        mListener.onVideoStatus("摄像头采集异常");
                     continue;
                 }
                 if (packet.getLength() < HEADER_SIZE) continue;
@@ -124,7 +133,7 @@ public final class UdpVideoReceiver extends Thread {
                     long now = System.currentTimeMillis();
                     if (now - lastCompleteFrameAt > 3000 && now - lastProblemReportAt > 1000) {
                         lastProblemReportAt = now;
-                        mListener.onVideoStatus("Invalid video packet header");
+                        mListener.onVideoStatus("视频重新连接中…");
                     }
                     continue;
                 }
@@ -132,12 +141,6 @@ public final class UdpVideoReceiver extends Thread {
                 if (frameId != currentFrameId) {
                     if (activeFrame != null) {
                         mFreeFrames.offer(activeFrame);
-                        long now = System.currentTimeMillis();
-                        if (receivedPackets != expectedPackets && now - lastCompleteFrameAt > 3000 &&
-                                now - lastProblemReportAt > 1000) {
-                            lastProblemReportAt = now;
-                            mListener.onVideoStatus("Video packet loss - waiting for next frame");
-                        }
                     }
                     activeFrame = mFreeFrames.poll();
                     currentFrameId = frameId;
@@ -164,11 +167,11 @@ public final class UdpVideoReceiver extends Thread {
                             (activeFrame.data[frameSize - 2] & 0xff) == 0xff &&
                             (activeFrame.data[frameSize - 1] & 0xff) == 0xd9) {
                         lastCompleteFrameAt = System.currentTimeMillis();
+                        mReceivedFrameCounter.incrementAndGet();
                         FrameBuffer stale = mDecodeFrames.poll();
                         if (stale != null) mFreeFrames.offer(stale);
                         mDecodeFrames.offer(activeFrame);
                     } else {
-                        mListener.onVideoStatus("Invalid JPEG frame");
                         mFreeFrames.offer(activeFrame);
                     }
                     activeFrame = null;
@@ -178,7 +181,7 @@ public final class UdpVideoReceiver extends Thread {
         } catch (IOException e) {
             if (!isInterrupted()) {
                 Log.w(TAG, "Video receive failed", e);
-                mListener.onVideoStatus("Video receive error");
+                mListener.onVideoStatus("视频接收异常");
             }
         } finally {
             if (activeFrame != null) mFreeFrames.offer(activeFrame);
@@ -206,7 +209,6 @@ public final class UdpVideoReceiver extends Thread {
             } catch (SocketException e) {
                 Log.w(TAG, "UDP 5000 bind failed; retrying", e);
                 if (candidate != null) candidate.close();
-                mListener.onVideoStatus("UDP 5000 busy - retrying");
                 try {
                     Thread.sleep(500);
                 } catch (InterruptedException interrupted) {
@@ -221,8 +223,9 @@ public final class UdpVideoReceiver extends Thread {
         mDecoderThread = new Thread("TinyDrone-video-decode") {
             @Override public void run() {
                 BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
-                decodeOptions.inPreferredConfig = Bitmap.Config.RGB_565;
-                decodeOptions.inDither = true;
+                // Full 24-bit ARGB_8888 precision for OpenGL 8x8 deblocking + AMD CAS shader
+                decodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                decodeOptions.inDither = false;
                 while (!isInterrupted()) {
                     FrameBuffer frame = null;
                     try {
@@ -230,7 +233,6 @@ public final class UdpVideoReceiver extends Thread {
                         Bitmap bitmap = BitmapFactory.decodeByteArray(
                                 frame.data, 0, frame.length, decodeOptions);
                         if (bitmap != null) mListener.onVideoFrame(bitmap);
-                        else mListener.onVideoStatus("JPEG decode failed");
                     } catch (InterruptedException e) {
                         interrupt();
                     } finally {

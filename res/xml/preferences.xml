@@ -335,6 +335,24 @@
 
         <CheckBoxPreference
             android:defaultValue="true"
+            android:key="pref_udp_widescreen"
+            android:title="@string/preferences_udp_widescreen_title"
+            android:summary="@string/preferences_udp_widescreen_summary" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_adaptive_qs"
+            android:title="@string/preferences_adaptive_qs_title"
+            android:summary="@string/preferences_adaptive_qs_summary" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_video_cover"
+            android:title="@string/preferences_video_cover_title"
+            android:summary="@string/preferences_video_cover_summary" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
             android:key="pref_auto_save_log"
             android:title="@string/preferences_auto_save_log_title"
             android:summary="@string/preferences_auto_save_log_summary" />

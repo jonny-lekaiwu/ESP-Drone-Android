@@ -144,6 +144,9 @@ public class PreferencesActivity extends PreferenceActivity {
     }
 
     // Web-UI Synchronized Preferences
+    public static final String KEY_PREF_UDP_WIDESCREEN = "pref_udp_widescreen";
+    public static final String KEY_PREF_ADAPTIVE_QS = "pref_adaptive_qs";
+    public static final String KEY_PREF_VIDEO_COVER = "pref_video_cover";
     public static final String KEY_PREF_AUTO_SAVE_LOG = "pref_auto_save_log";
     public static final String KEY_PREF_SHOW_DETAIL_DIAG = "pref_show_detail_diag";
     public static final String KEY_PREF_PDCA_LEARNING = "pref_pdca_learning";
@@ -265,15 +268,9 @@ public class PreferencesActivity extends PreferenceActivity {
             }
         }
 
-        private void setPdcaLearningVisible(boolean visible) {
-            if (mWebSyncCategory == null || mPdcaLearningPref == null) return;
-            if (visible && !mPdcaLearningAttached) {
-                mWebSyncCategory.addPreference(mPdcaLearningPref);
-                mPdcaLearningAttached = true;
-            } else if (!visible && mPdcaLearningAttached) {
-                mWebSyncCategory.removePreference(mPdcaLearningPref);
-                mPdcaLearningAttached = false;
-            }
+        private void setPdcaLearningVisible(boolean enabledInPosHold) {
+            if (mPdcaLearningPref == null) return;
+            mPdcaLearningPref.setEnabled(enabledInPosHold);
         }
 
         private void probeDroneFeaturesForSettings() {
@@ -317,12 +314,24 @@ public class PreferencesActivity extends PreferenceActivity {
             t.start();
         }
 
+        private void syncVideoConfigToDroneAsync(final boolean widescreen, final boolean adaptiveQs) {
+            final Activity act = getActivity();
+            if (act == null) return;
+            Thread t = new Thread(() -> DroneWebClient.sendDefaultVideoConfigBlocking(act, widescreen, adaptiveQs),
+                    "TinyDrone-prefs-vq");
+            t.setDaemon(true);
+            t.start();
+        }
+
         private void resetWebSyncedSettings() {
             mSharedPreferences.edit()
                     .putString(KEY_PREF_ROLLTRIM, "0.0")
                     .putString(KEY_PREF_PITCHTRIM, "0.0")
                     .putBoolean(MainActivity.PREF_CAREFREE_MODE, false)
                     .putBoolean(MainActivity.PREF_YAW_LOCKED, true)
+                    .putBoolean(KEY_PREF_UDP_WIDESCREEN, true)
+                    .putBoolean(KEY_PREF_ADAPTIVE_QS, true)
+                    .putBoolean(KEY_PREF_VIDEO_COVER, true)
                     .putBoolean(KEY_PREF_CAMERA_FLIP_ENABLED, false)
                     .putBoolean(KEY_PREF_CAMERA_FLIP_HORIZONTAL, false)
                     .putBoolean(KEY_PREF_CAMERA_FLIP_VERTICAL, false)
@@ -350,8 +359,15 @@ public class PreferencesActivity extends PreferenceActivity {
             if (autoLog != null) autoLog.setChecked(true);
             CheckBoxPreference showDiag = (CheckBoxPreference) findPreference(KEY_PREF_SHOW_DETAIL_DIAG);
             if (showDiag != null) showDiag.setChecked(true);
+            CheckBoxPreference widePref = (CheckBoxPreference) findPreference(KEY_PREF_UDP_WIDESCREEN);
+            if (widePref != null) widePref.setChecked(true);
+            CheckBoxPreference aqsPref = (CheckBoxPreference) findPreference(KEY_PREF_ADAPTIVE_QS);
+            if (aqsPref != null) aqsPref.setChecked(true);
+            CheckBoxPreference covPref = (CheckBoxPreference) findPreference(KEY_PREF_VIDEO_COVER);
+            if (covPref != null) covPref.setChecked(true);
             if (mPdcaLearningPref != null) mPdcaLearningPref.setChecked(false);
 
+            syncVideoConfigToDroneAsync(true, true);
             syncPdcaLearningToDroneAsync(false);
             Toast.makeText(getActivity(), "设置已恢复默认值", Toast.LENGTH_SHORT).show();
         }
@@ -594,6 +610,11 @@ public class PreferencesActivity extends PreferenceActivity {
                 int mode = sharedPreferences.getInt(KEY_RUNTIME_FLIGHT_MODE,
                         PosHoldTelemetry.FLIGHT_MODE_STABILIZE);
                 setPdcaLearningVisible(mode == PosHoldTelemetry.FLIGHT_MODE_POSHOLD);
+            }
+            if (key.equals(KEY_PREF_UDP_WIDESCREEN) || key.equals(KEY_PREF_ADAPTIVE_QS)) {
+                boolean wide = sharedPreferences.getBoolean(KEY_PREF_UDP_WIDESCREEN, true);
+                boolean adaptive = sharedPreferences.getBoolean(KEY_PREF_ADAPTIVE_QS, true);
+                syncVideoConfigToDroneAsync(wide, adaptive);
             }
             if (key.equals(KEY_PREF_PDCA_LEARNING)) {
                 boolean enabled = sharedPreferences.getBoolean(KEY_PREF_PDCA_LEARNING, false);

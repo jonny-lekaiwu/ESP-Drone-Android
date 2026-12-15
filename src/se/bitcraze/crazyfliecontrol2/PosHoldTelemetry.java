@@ -41,10 +41,10 @@ public final class PosHoldTelemetry {
     public static final int WS_POSHOLD_TELEM_MAGIC = 0x4C485054;
     public static final int WS_POSHOLD_TELEM_SIZE = 120;
 
-    private static final String[] POSHOLD_PHASE_LABELS = {
+    public static final String[] POSHOLD_PHASE_LABELS = {
             "待命", "怠速", "起飞中", "定点悬停", "降落中", "急停锁定"
     };
-    private static final String[] ALTHOLD_PHASE_LABELS = {
+    public static final String[] ALTHOLD_PHASE_LABELS = {
             "待命", "怠速", "起飞中", "定高悬停", "降落中", "急停锁定"
     };
 
@@ -103,6 +103,9 @@ public final class PosHoldTelemetry {
         public boolean wsVideo = false;
         public boolean pdcaLearning = false;
         public boolean pdcaHasNvs = false;
+        public boolean adaptiveQs = true;
+        public boolean webWidescreen = true;
+        public boolean udpAppWidescreen = true;
 
         public static FeaturesInfo parseJson(String jsonText) {
             if (jsonText == null || jsonText.isEmpty()) return null;
@@ -116,6 +119,9 @@ public final class PosHoldTelemetry {
                 info.wsVideo = obj.optBoolean("wsVideo", false);
                 info.pdcaLearning = obj.optBoolean("pdcaLearning", false);
                 info.pdcaHasNvs = obj.optBoolean("pdcaHasNvs", false);
+                info.adaptiveQs = obj.optBoolean("adaptiveQs", true);
+                info.webWidescreen = obj.optBoolean("webWidescreen", true);
+                info.udpAppWidescreen = obj.optBoolean("udpAppWidescreen", info.webWidescreen);
                 return info;
             } catch (JSONException e) {
                 return null;
@@ -225,6 +231,32 @@ public final class PosHoldTelemetry {
         return 0.0;
     }
 
+    public String formatHudModeLabel(int currentThrottleCmd) {
+        boolean isPosHold = (flightMode == FLIGHT_MODE_POSHOLD);
+        boolean isAltHold = (flightMode == FLIGHT_MODE_ALTHOLD);
+        if (!isPosHold && !isAltHold) {
+            return "手动控制";
+        }
+        if (posholdPhase == PHASE_GROUND && armedIdleMs > 0) {
+            return String.format(Locale.US, "%s %.1fs",
+                    isPosHold ? "定点怠速" : "定高怠速", armedIdleMs / 1000.0f);
+        }
+        if (posholdPhase == PHASE_GROUND) {
+            return isPosHold ? "定点待命" : "定高待命";
+        }
+        String[] labels = isPosHold ? POSHOLD_PHASE_LABELS : ALTHOLD_PHASE_LABELS;
+        String phaseLabel = (posholdPhase >= 0 && posholdPhase < labels.length)
+                ? labels[posholdPhase] : "未知";
+        if (isAltHold && posholdPhase == PHASE_HOVER) {
+            if (currentThrottleCmd <= ALT_HOLD_DESCEND_MAX) {
+                phaseLabel = "定高下降";
+            } else if (currentThrottleCmd >= ALT_HOLD_ASCEND_MIN) {
+                phaseLabel = "定高上升";
+            }
+        }
+        return phaseLabel;
+    }
+
     public String formatAltitudeBadge(int resolvedAltSensorCfg, int currentThrottleCmd) {
         boolean isPosHold = (flightMode == FLIGHT_MODE_POSHOLD);
         boolean isAltHold = (flightMode == FLIGHT_MODE_ALTHOLD);
@@ -263,7 +295,7 @@ public final class PosHoldTelemetry {
                     "ToF:raw=%dmm st=%d ok=%d age=%d/%dms | Flow:%s sq=%d | M:%d/%d/%d/%d | 优化悬停:%s%s",
                     tofRawMm, tofRawStatus, tofOk, tofPollAgeMs, tofValidAgeMs,
                     motHex, flowSqual, m1, m2, m3, m4,
-                    pdcaLearningEnabled ? "学习" : "固定",
+                    pdcaLearningEnabled ? "开启" : "固定",
                     recSuffix);
         }
         int effCfg = (resolvedAltSensorCfg >= 1 && resolvedAltSensorCfg <= 3)

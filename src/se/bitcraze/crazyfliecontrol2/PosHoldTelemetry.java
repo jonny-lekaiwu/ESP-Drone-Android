@@ -176,13 +176,14 @@ public final class PosHoldTelemetry {
             case 15: return "检测到桨叶/电机异常，已2ms断电保护（请检查正反桨与电机安装）";
             case 16: return "气压计基准采集中，请平放静置约1秒后重试";
             case 17: return "超过单ToF有效量程，正在自动缓降恢复测距";
+            case 18: return "MPU6050陀螺仪未完成静止校准（轴数据波动≥5000），请水平静置机身或更换电池后重试";
             default: return "";
         }
     }
 
     public static boolean isHardTakeoffFault(int reason) {
         return reason == 2 || reason == 3 || reason == 4 || reason == 5
-                || reason == 6 || reason == 13 || reason == 14 || reason == 15;
+                || reason == 6 || reason == 13 || reason == 14 || reason == 15 || reason == 18;
     }
 
     public static int computeAssistedThrust(float input, float deadzone) {

@@ -92,6 +92,9 @@ public class JoystickView extends View {
     private boolean verticalLocked = false;
     private boolean horizontalLocked = false;
     private boolean rejectOuterRingTouchDown = false;
+    private boolean hasTouchAnchor = false;
+    private float touchAnchorX = 0f;
+    private float touchAnchorY = 0f;
 
     public JoystickView(Context context) {
         super(context);
@@ -307,6 +310,7 @@ public class JoystickView extends View {
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP: {
                 if (pointerId != INVALID_POINTER_ID) {
+                    hasTouchAnchor = false;
                     autoReturn(false);
                     setPointerId(INVALID_POINTER_ID);
                 }
@@ -317,6 +321,7 @@ public class JoystickView extends View {
                     final int pointerIndex = (action & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
                     final int pid = ev.getPointerId(pointerIndex);
                     if (pid == this.pointerId) {
+                        hasTouchAnchor = false;
                         autoReturn(false);
                         setPointerId(INVALID_POINTER_ID);
                         return true;
@@ -330,6 +335,14 @@ public class JoystickView extends View {
                     float y = ev.getY();
                     if (acceptsInitialTouch(x, y)) {
                         setPointerId(ev.getPointerId(0));
+                        if (!isLeft) {
+                            /* Anchor right stick at initial touch point so thumb touchdown never jolts roll/pitch. */
+                            hasTouchAnchor = true;
+                            touchAnchorX = x;
+                            touchAnchorY = y;
+                        } else {
+                            hasTouchAnchor = false;
+                        }
                         processMoveEvent(ev);
                         return true;
                     }
@@ -344,6 +357,13 @@ public class JoystickView extends View {
                     float y = ev.getY(pointerIndex);
                     if (acceptsInitialTouch(x, y)) {
                         setPointerId(pid);
+                        if (!isLeft) {
+                            hasTouchAnchor = true;
+                            touchAnchorX = x;
+                            touchAnchorY = y;
+                        } else {
+                            hasTouchAnchor = false;
+                        }
                         processMoveEvent(ev);
                         return true;
                     }
@@ -359,10 +379,12 @@ public class JoystickView extends View {
             final int pointerIndex = ev.findPointerIndex(pointerId);
             if (pointerIndex < 0) return false;
 
+            float originX = (!isLeft && hasTouchAnchor) ? touchAnchorX : circleCenterX;
+            float originY = (!isLeft && hasTouchAnchor) ? touchAnchorY : circleCenterY;
             float x = ev.getX(pointerIndex);
-            touchX = horizontalLocked ? 0 : x - circleCenterX;
+            touchX = horizontalLocked ? 0 : x - originX;
             float y = ev.getY(pointerIndex);
-            touchY = verticalLocked ? 0 : y - circleCenterY;
+            touchY = verticalLocked ? 0 : y - originY;
 
             reportOnMoved();
             invalidate();

@@ -236,6 +236,13 @@ public class MainActivity extends EspActivity {
     private boolean mHoverMildHintShown = false;
     private String mPostFlightYawAdvice = "";
 
+    private final Runnable mMotorCheckEarlyFetchRunnable = () -> {
+        if (mUdpConnected && mDroneWebClient != null
+                && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
+            mDroneWebClient.fetchTelemetryOnceAsync();
+        }
+    };
+
     private final Runnable mMotorCheckFallbackFetchRunnable = () -> {
         if (mUdpConnected && mDroneWebClient != null
                 && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
@@ -1322,6 +1329,7 @@ public class MainActivity extends EspActivity {
             return;
         }
         clearPosHoldEstopConfirm();
+        mUiHandler.removeCallbacks(mMotorCheckEarlyFetchRunnable);
         mUiHandler.removeCallbacks(mMotorCheckFallbackFetchRunnable);
         if (!wasIdle) {
             mLastMotorCheckSummary = "";
@@ -1341,6 +1349,7 @@ public class MainActivity extends EspActivity {
                     () -> runOnUiThread(() -> setStatusBannerText("电机体检指令发送失败")));
         }
         if (!wasIdle) {
+            mUiHandler.postDelayed(mMotorCheckEarlyFetchRunnable, 220L);
             mUiHandler.postDelayed(mMotorCheckFallbackFetchRunnable, 1800L);
         }
     }
@@ -1499,16 +1508,23 @@ public class MainActivity extends EspActivity {
         }
         String trimmed = text.trim();
         mPosHoldStatusBanner.setText(trimmed);
-        mPosHoldStatusBanner.setVisibility(View.VISIBLE);
-
-        boolean keepPinned = trimmed.contains("警告")
+        boolean isError = trimmed.contains("MPU6050")
+                || trimmed.contains("陀螺仪未完成")
+                || trimmed.contains("体检失败")
+                || trimmed.contains("体检异常")
                 || trimmed.contains("阻断")
                 || trimmed.contains("急停")
                 || trimmed.contains("失败")
                 || trimmed.contains("异常")
                 || trimmed.contains("过低")
+                || trimmed.contains("无响应")
+                || trimmed.contains("超时");
+        mPosHoldStatusBanner.setTextColor(isError ? 0xFFFF8A8A : 0xEBFFFFFF);
+        mPosHoldStatusBanner.setVisibility(View.VISIBLE);
+
+        boolean keepPinned = isError
+                || trimmed.contains("警告")
                 || trimmed.contains("重连")
-                || trimmed.contains("超时")
                 || trimmed.contains("缓降")
                 || trimmed.contains("日志已自动保存");
         if (!keepPinned && mUdpConnected) {
@@ -1648,6 +1664,7 @@ public class MainActivity extends EspActivity {
         }
         int prevPhase = mPosHoldPhase;
         int prevIdleMs = mPosHoldArmedIdleMs;
+        int prevReason = mPosHoldReason;
         mPosHoldPhase = data.posholdPhase;
         mPosHoldReason = data.posholdReason;
         mPosHoldArmedIdleMs = (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND)
@@ -1656,6 +1673,7 @@ public class MainActivity extends EspActivity {
         if (prevPhase == PosHoldTelemetry.PHASE_GROUND
                 && (mPosHoldPhase == PosHoldTelemetry.PHASE_SPINUP
                 || mPosHoldPhase == PosHoldTelemetry.PHASE_TAKEOFF)) {
+            mUiHandler.removeCallbacks(mMotorCheckEarlyFetchRunnable);
             mUiHandler.removeCallbacks(mMotorCheckFallbackFetchRunnable);
             resetFlightHealthTracker();
         }
@@ -1681,7 +1699,12 @@ public class MainActivity extends EspActivity {
         if (!assisted) {
             if (mFlightDataView != null) mFlightDataView.setAltitudeHoldState(-1);
             syncPosHoldButtons();
-            if (!shownMotorCheckThisTick) {
+            if (mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && mPosHoldReason == 18) {
+                setStatusBannerText("体检失败：" + PosHoldTelemetry.reasonLabel(18));
+            } else if (prevReason == 18 && mPosHoldReason == 0
+                    && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
+                setStatusBannerText("陀螺仪校准已完成，可点体检检测电机");
+            } else if (!shownMotorCheckThisTick) {
                 if (prevIdleMs > 0 && mPosHoldArmedIdleMs == 0
                         && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
                     setStatusBannerText(!mLastMotorCheckSummary.isEmpty()
@@ -1769,7 +1792,12 @@ public class MainActivity extends EspActivity {
                     ? (mLastMotorCheckSummary + " · 已停桨待命")
                     : ("电机体检与怠速已结束，当前处于" + shortName + "待命"));
         }
-        if (!justSavedAutoLog && !shownMotorCheckThisTick && !mPosHoldEstopArmed
+        if (!justSavedAutoLog && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND && mPosHoldReason == 18) {
+            setStatusBannerText("体检失败：" + reasonText);
+        } else if (!justSavedAutoLog && prevReason == 18 && mPosHoldReason == 0
+                && mPosHoldPhase == PosHoldTelemetry.PHASE_GROUND) {
+            setStatusBannerText("陀螺仪校准已完成，当前处于" + shortName + "待命");
+        } else if (!justSavedAutoLog && !shownMotorCheckThisTick && !mPosHoldEstopArmed
                 && (!mPosHoldCsvLogger.isSavedCurrentSession()
                 || prevPhase != mPosHoldPhase
                 || (!isPosHold && mPosHoldReason == 17)
@@ -1858,6 +1886,7 @@ public class MainActivity extends EspActivity {
                 }
                 mUiHandler.removeCallbacks(mTakeoffBlockedLogRunnable);
                 mUiHandler.removeCallbacks(mTakeoffFastRetryRunnable);
+                mUiHandler.removeCallbacks(mMotorCheckEarlyFetchRunnable);
                 mUiHandler.removeCallbacks(mMotorCheckFallbackFetchRunnable);
                 if (mDroneWebClient != null) {
                     mDroneWebClient.setUdpLinkActive(false);
